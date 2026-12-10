@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https://www.ryuugames.com;"
+    />
+    <title>RyuuDM</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700;800&family=Roboto:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-header">
+        <div class="header-inner">
+          <div class="brand">
+            <h1 class="wordmark">RyuuDM</h1>
+          </div>
+
+          <nav class="view-tabs" aria-label="Sections">
+            <button type="button" class="view-tab is-active" data-view="home" aria-current="page">
+              Home
+            </button>
+            <button type="button" class="view-tab" data-view="queue">Queue</button>
+            <button type="button" class="view-tab" data-view="library">Library</button>
+          </nav>
+
+          <div class="header-actions">
+            <button type="button" class="header-link" id="open-downloads">Downloads</button>
+            <button type="button" class="btn btn-secondary btn-compact" id="open-settings">
+              Settings
+            </button>
+          </div>
+
+          <button type="button" class="search-button" id="header-search" aria-label="Search the library">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="m20 20-3.5-3.5"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="app-main">
+        <div class="view" id="view-home">
+          <div
+            class="browse-strip"
+            id="quick-paths"
+            role="group"
+            aria-label="Browse by language"
+          ></div>
+
+          <p class="game-status" id="home-status" role="status" aria-live="polite"></p>
+          <p class="form-error" id="home-error" role="alert" hidden></p>
+          <div class="home-actions" id="home-retry-wrap" hidden>
+            <button type="button" class="btn btn-secondary" id="home-retry">Try again</button>
+          </div>
+          <div class="home-empty" id="home-empty" hidden>
+            <p class="empty-title">No games to show right now</p>
+            <p class="empty-body">Open the Library to browse the full catalog.</p>
+            <button type="button" class="btn btn-secondary" id="home-library">
+              Open the Library
+            </button>
+          </div>
+
+          <div class="home-sections" id="home-sections" hidden></div>
+
+          <section class="home-tags" id="home-tags" aria-labelledby="home-tags-title" hidden>
+            <div class="home-section-head">
+              <h2 class="home-section-title" id="home-tags-title">Popular tags</h2>
+            </div>
+            <div
+              class="tag-cloud"
+              id="home-tag-cloud"
+              role="group"
+              aria-label="Browse by tag"
+            ></div>
+          </section>
+        </div>
+
+        <div class="view" id="view-queue" hidden>
+          <section class="add-panel" aria-labelledby="add-heading">
+            <h2 class="section-title" id="add-heading">Add games</h2>
+            <form id="add-form">
+              <label class="field-label" for="links">Game links</label>
+              <textarea
+                id="links"
+                name="links"
+                rows="3"
+                spellcheck="false"
+                placeholder="https://www.ryuugames.com/eng-femboy-futa-cozy-cafe-uncensored-v1-5/"
+              ></textarea>
+              <div class="add-row">
+                <p class="helper">
+                  Paste one link per line to queue a batch. Each link becomes its own
+                  download.
+                </p>
+                <button type="submit" class="btn btn-primary" id="add-button">
+                  Add to queue
+                </button>
+              </div>
+              <p class="form-error" id="add-error" role="alert" hidden></p>
+            </form>
+          </section>
+
+          <section class="queue-panel" aria-labelledby="queue-heading">
+            <div class="queue-head">
+              <h2 class="section-title" id="queue-heading">Queue</h2>
+              <p class="queue-summary" id="queue-summary" aria-live="polite"></p>
+            </div>
+
+            <div class="queue-empty" id="queue-empty">
+              <p class="empty-title">No downloads yet</p>
+              <p class="empty-body">
+                Paste a game link above. RyuuDM reads the page, resolves every mirror,
+                and downloads from the first host that still has the file.
+              </p>
+            </div>
+
+            <ul class="job-list" id="job-list" aria-label="Download queue"></ul>
+          </section>
+        </div>
+
+        <div class="view" id="view-library" hidden>
+          <div class="library-mobile-bar">
+            <button
+              type="button"
+              class="btn btn-secondary filters-open"
+              id="filters-open"
+              aria-controls="filters-panel"
+              aria-expanded="false"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 7h16M7 12h10M10 17h4"></path>
+              </svg>
+              Filters
+              <span class="filter-count" id="filters-count" hidden></span>
+            </button>
+          </div>
+
+          <div class="library-layout">
+            <aside class="filter-panel" id="filters-panel" aria-labelledby="filters-heading">
+              <div class="filter-panel-head">
+                <span class="overline">Game filters</span>
+                <h2 class="filter-title" id="filters-heading" tabindex="-1">Advanced search</h2>
+                <button type="button" class="filter-close" id="filters-close" aria-label="Close filters">
+                  Close
+                </button>
+              </div>
+
+              <div class="filter-body">
+                <fieldset class="filter-section">
+                  <legend id="language-legend">Language &amp; category</legend>
+                  <p class="filter-help">Choose one or more languages.</p>
+                  <div
+                    class="language-options"
+                    id="language-filter"
+                    role="group"
+                    aria-labelledby="language-legend"
+                  >
+                    <button type="button" class="language-option" data-category="123" aria-pressed="false">
+                      <span class="language-code code-jp">JP</span>
+                      <span class="language-copy"><strong>Japanese</strong><small>Original releases</small></span>
+                      <span class="language-check" aria-hidden="true">✓</span>
+                    </button>
+                    <button type="button" class="language-option" data-category="903" aria-pressed="false">
+                      <span class="language-code code-en">EN</span>
+                      <span class="language-copy"><strong>English</strong><small>Translated games</small></span>
+                      <span class="language-check" aria-hidden="true">✓</span>
+                    </button>
+                    <button type="button" class="language-option" data-category="22377" aria-pressed="false">
+                      <span class="language-code code-mtl">MTL</span>
+                      <span class="language-copy"><strong>Machine Translation</strong><small>Community translations</small></span>
+                      <span class="language-check" aria-hidden="true">✓</span>
+                    </button>
+                    <button type="button" class="filter-link" data-category="" aria-pressed="true">
+                      All languages
+                    </button>
+                  </div>
+                </fieldset>
+
+                <fieldset class="filter-section">
+                  <legend>Tags</legend>
+                  <div class="tag-match" role="group" aria-label="Tag matching">
+                    <button type="button" class="chip" id="tag-match-all" aria-pressed="true">
+                      Match all
+                    </button>
+                    <button type="button" class="chip" id="tag-match-any" aria-pressed="false">
+                      Match any
+                    </button>
+                  </div>
+
+                  <div class="tag-search-field">
+                    <label class="filter-label" for="tag-search-input">Find a tag</label>
+                    <div class="tag-search-wrap">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="6.5"></circle>
+                        <path d="m16 16 4 4"></path>
+                      </svg>
+                      <input
+                        id="tag-search-input"
+                        type="search"
+                        maxlength="60"
+                        autocomplete="off"
+                        placeholder="Find a tag"
+                      />
+                    </div>
+                  </div>
+
+                  <p class="filter-status" id="tag-status" role="status" aria-live="polite"></p>
+                  <p class="filter-error" id="tag-error" role="alert" hidden></p>
+                  <button type="button" class="filter-link" id="tag-retry" hidden>Try again</button>
+
+                  <div
+                    class="tag-chips"
+                    id="tag-chips"
+                    role="group"
+                    aria-label="Selected tags"
+                  ></div>
+
+                  <ul class="tag-results" id="tag-results" aria-label="Tag results"></ul>
+
+                  <p class="popular-tags-label">Most used tags</p>
+                  <div
+                    class="popular-tags"
+                    id="library-popular-tags"
+                    role="group"
+                    aria-label="Most used tags"
+                  ></div>
+                </fieldset>
+
+                <div class="filter-section filter-section-views">
+                  <label class="filter-label" for="views-filter">Total views</label>
+                  <select id="views-filter">
+                    <option value="0">Any views</option>
+                    <option value="10000">10k+ views</option>
+                    <option value="100000">100k+ views</option>
+                    <option value="500000">500k+ views</option>
+                  </select>
+                </div>
+
+                <button type="button" class="filter-reset" id="filters-clear" hidden>
+                  Reset filters
+                </button>
+              </div>
+            </aside>
+
+            <section class="results-panel" aria-labelledby="results-heading">
+              <div class="results-head">
+                <div class="results-title-wrap">
+                  <span class="overline">Game results</span>
+                  <h2 class="results-title" id="results-heading">
+                    <span id="result-count">0</span> games found
+                  </h2>
+                </div>
+                <div class="results-tools">
+                  <label class="sort-control" for="game-sort">
+                    Sort by
+                    <select id="game-sort">
+                      <option value="updated">Recently Updated</option>
+                      <option value="newest">Newest</option>
+                      <option value="views">Most Viewed</option>
+                      <option value="popular7">7 Days Popular</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <label class="search-label" for="game-query">Search the library</label>
+              <form class="game-search" id="game-form">
+                <div class="search-input-wrap">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="6.5"></circle>
+                    <path d="m16 16 4 4"></path>
+                  </svg>
+                  <input
+                    id="game-query"
+                    name="q"
+                    type="search"
+                    maxlength="120"
+                    autocomplete="off"
+                    placeholder="Game title, RJ code, or keywords"
+                  />
+                </div>
+                <button type="submit" class="btn btn-primary" id="game-search-button">
+                  Search
+                </button>
+              </form>
+
+              <p class="game-status" id="game-status" role="status" aria-live="polite"></p>
+              <p class="form-error" id="game-error" role="alert" hidden></p>
+
+              <div class="game-empty" id="game-empty" hidden>
+                <p class="empty-title" id="game-empty-title">No games found</p>
+                <p class="empty-body" id="game-empty-body">
+                  Try a shorter title, an RJ code, or a different keyword.
+                </p>
+                <button type="button" class="btn btn-secondary" id="game-clear" hidden>
+                  Clear search
+                </button>
+              </div>
+
+              <ul class="game-grid" id="game-grid" aria-label="Game results"></ul>
+
+              <div class="game-more">
+                <button type="button" class="btn btn-secondary" id="game-more" hidden>
+                  Load more games
+                </button>
+                <button type="button" class="btn btn-secondary" id="game-retry" hidden>
+                  Try again
+                </button>
+              </div>
+
+              <p class="results-caption" id="results-caption"></p>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      <footer class="app-footer">
+        <span id="footer-status">Ready</span>
+        <span class="footer-version" id="footer-version"></span>
+      </footer>
+    </div>
+
+    <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
+      <form method="dialog" class="settings-body">
+        <div class="settings-head">
+          <h2 class="section-title" id="settings-title">Settings</h2>
+          <button type="button" class="btn btn-ghost" id="settings-close" aria-label="Close settings">
+            Close
+          </button>
+        </div>
+
+        <div class="settings-group">
+          <label class="field-label" for="download-dir">Download folder</label>
+          <div class="dir-row">
+            <input id="download-dir" type="text" readonly />
+            <button type="button" class="btn btn-secondary" id="choose-dir">
+              Choose folder
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="group-title">Host priority</h3>
+          <p class="helper">
+            RyuuDM tries mirrors from top to bottom and skips any that are dead.
+          </p>
+          <ol class="priority-list" id="priority-list" aria-label="Host priority order"></ol>
+        </div>
+      </form>
+    </dialog>
+
+    <template id="job-template">
+      <li class="job">
+        <div class="job-top">
+          <div class="job-ident">
+            <p class="job-title"></p>
+            <p class="job-meta"></p>
+          </div>
+          <span class="job-status"></span>
+        </div>
+        <div class="job-progress">
+          <div
+            class="progress-track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div class="progress-fill"></div>
+          </div>
+          <p class="progress-text"></p>
+        </div>
+        <p class="job-error" role="alert" hidden></p>
+        <div class="job-actions">
+          <button type="button" class="btn btn-small" data-action="pause"></button>
+          <button type="button" class="btn btn-small" data-action="retry">Retry</button>
+          <button type="button" class="btn btn-small" data-action="folder">
+            Open folder
+          </button>
+          <button type="button" class="btn btn-small btn-danger" data-action="remove">
+            Remove
+          </button>
+        </div>
+      </li>
+    </template>
+
+    <template id="game-template">
+      <li class="game-card">
+        <a class="game-link" target="_blank" rel="noreferrer noopener">
+          <div class="game-art">
+            <img alt="" width="640" height="360" loading="lazy" decoding="async" />
+            <span class="game-badges" hidden></span>
+          </div>
+          <div class="game-copy">
+            <h3 class="game-title"></h3>
+            <p class="game-meta"></p>
+          </div>
+        </a>
+        <div class="game-actions">
+          <button type="button" class="btn btn-small game-add">Add</button>
+        </div>
+      </li>
+    </template>
+
+    <script src="renderer.js"></script>
+  </body>
+</html>

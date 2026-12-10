@@ -1,0 +1,1513 @@
+const api = window.ryuudm;
+
+const state = {
+  jobs: [],
+  settings: null,
+  view: "home",
+  home: {
+    loaded: false,
+    loading: false,
+    data: null,
+    ticket: 0,
+  },
+  library: {
+    loaded: false,
+    loading: false,
+    items: [],
+    byUrl: new Map(),
+    query: "",
+    sort: "updated",
+    page: 0,
+    totalPages: 0,
+    total: 0,
+    hasMore: false,
+    ticket: 0,
+    lastRequest: null,
+    adding: new Set(),
+    categories: [],
+    tags: [],
+    tagMatch: "all",
+    minViews: 0,
+    emptyAction: "none",
+  },
+  tagsSearch: {
+    results: [],
+    query: "",
+    loading: false,
+    ticket: 0,
+  },
+};
+
+const els = {
+  addForm: document.getElementById("add-form"),
+  links: document.getElementById("links"),
+  addButton: document.getElementById("add-button"),
+  addError: document.getElementById("add-error"),
+  jobList: document.getElementById("job-list"),
+  queueEmpty: document.getElementById("queue-empty"),
+  queueSummary: document.getElementById("queue-summary"),
+  footerStatus: document.getElementById("footer-status"),
+  footerVersion: document.getElementById("footer-version"),
+  template: document.getElementById("job-template"),
+  settingsDialog: document.getElementById("settings-dialog"),
+  openSettings: document.getElementById("open-settings"),
+  settingsClose: document.getElementById("settings-close"),
+  downloadDir: document.getElementById("download-dir"),
+  chooseDir: document.getElementById("choose-dir"),
+  priorityList: document.getElementById("priority-list"),
+  openDownloads: document.getElementById("open-downloads"),
+  headerSearch: document.getElementById("header-search"),
+  viewHome: document.getElementById("view-home"),
+  viewQueue: document.getElementById("view-queue"),
+  viewLibrary: document.getElementById("view-library"),
+  homeStatus: document.getElementById("home-status"),
+  homeError: document.getElementById("home-error"),
+  homeRetryWrap: document.getElementById("home-retry-wrap"),
+  homeRetry: document.getElementById("home-retry"),
+  homeEmpty: document.getElementById("home-empty"),
+  homeLibrary: document.getElementById("home-library"),
+  homeSections: document.getElementById("home-sections"),
+  homeTags: document.getElementById("home-tags"),
+  homeTagCloud: document.getElementById("home-tag-cloud"),
+  quickPaths: document.getElementById("quick-paths"),
+  gameForm: document.getElementById("game-form"),
+  gameQuery: document.getElementById("game-query"),
+  gameSort: document.getElementById("game-sort"),
+  gameSearchButton: document.getElementById("game-search-button"),
+  gameStatus: document.getElementById("game-status"),
+  gameError: document.getElementById("game-error"),
+  gameEmpty: document.getElementById("game-empty"),
+  gameEmptyTitle: document.getElementById("game-empty-title"),
+  gameEmptyBody: document.getElementById("game-empty-body"),
+  gameClear: document.getElementById("game-clear"),
+  gameGrid: document.getElementById("game-grid"),
+  gameMore: document.getElementById("game-more"),
+  gameRetry: document.getElementById("game-retry"),
+  gameTemplate: document.getElementById("game-template"),
+  resultCount: document.getElementById("result-count"),
+  resultsCaption: document.getElementById("results-caption"),
+  resultsHeading: document.getElementById("results-heading"),
+  filtersOpen: document.getElementById("filters-open"),
+  filtersCount: document.getElementById("filters-count"),
+  filtersClose: document.getElementById("filters-close"),
+  filtersPanel: document.getElementById("filters-panel"),
+  filtersHeading: document.getElementById("filters-heading"),
+  languageFilter: document.getElementById("language-filter"),
+  tagChips: document.getElementById("tag-chips"),
+  viewsFilter: document.getElementById("views-filter"),
+  filtersClear: document.getElementById("filters-clear"),
+  tagSearchInput: document.getElementById("tag-search-input"),
+  tagStatus: document.getElementById("tag-status"),
+  tagError: document.getElementById("tag-error"),
+  tagRetry: document.getElementById("tag-retry"),
+  tagResults: document.getElementById("tag-results"),
+  tagMatchAll: document.getElementById("tag-match-all"),
+  tagMatchAny: document.getElementById("tag-match-any"),
+  libraryPopularTags: document.getElementById("library-popular-tags"),
+};
+
+const viewTabs = [...document.querySelectorAll(".view-tab")];
+
+const gameDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+const rows = new Map();
+
+const STATUS_LABELS = {
+  pending: "Waiting",
+  resolving: "Resolving mirrors",
+  downloading: "Downloading",
+  paused: "Paused",
+  completed: "Done",
+  failed: "Failed",
+  unsupported: "Not supported",
+};
+
+const HOST_ORDER_FALLBACK = [
+  "PixelDrain",
+  "Mediafire",
+  "Buzzheavier",
+  "VikingFile",
+  "RyuuCloud",
+  "Mega",
+  "Datanodes",
+];
+
+const QUICK_PATHS = [
+  {
+    category: 123,
+    code: "JP",
+    name: "Japanese",
+    sort: "newest",
+  },
+  {
+    category: 903,
+    code: "EN",
+    name: "English",
+    sort: "newest",
+  },
+  {
+    category: 22377,
+    code: "MTL",
+    name: "Machine translation",
+    sort: "newest",
+  },
+  {
+    category: 0,
+    code: "ALL",
+    name: "All games",
+    sort: "updated",
+  },
+];
+
+const TOP_TAGS = [
+  { id: 245, name: "Big Breast Heroine" },
+  { id: 5, name: "VN" },
+  { id: 160, name: "Fantasy" },
+  { id: 138, name: "Nukige" },
+  { id: 21598, name: "ADV" },
+  { id: 159, name: "Adventure" },
+  { id: 21818, name: "Animated" },
+  { id: 620, name: "RPGM" },
+];
+
+function formatCount(value) {
+  return Number(value || 0).toLocaleString("en-US");
+}
+
+function formatBytes(value) {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return (unit === 0 ? size : size.toFixed(size >= 100 ? 0 : 1)) + " " + units[unit];
+}
+
+function formatSpeed(bytesPerSecond) {
+  if (!bytesPerSecond || bytesPerSecond < 1) return "";
+  return formatBytes(bytesPerSecond) + "/s";
+}
+
+function shortenLink(link) {
+  try {
+    return new URL(link).pathname.replace(/^\/|\/$/g, "");
+  } catch {
+    return link;
+  }
+}
+
+function isRyuugamesLink(value) {
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return host === "ryuugames.com" || host.endsWith(".ryuugames.com");
+  } catch {
+    return false;
+  }
+}
+
+function parseLinks(text) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function buildRow() {
+  const node = els.template.content.firstElementChild.cloneNode(true);
+  return node;
+}
+
+function rowParts(el) {
+  return {
+    title: el.querySelector(".job-title"),
+    meta: el.querySelector(".job-meta"),
+    status: el.querySelector(".job-status"),
+    track: el.querySelector(".progress-track"),
+    fill: el.querySelector(".progress-fill"),
+    progressText: el.querySelector(".progress-text"),
+    error: el.querySelector(".job-error"),
+    pause: el.querySelector('[data-action="pause"]'),
+    retry: el.querySelector('[data-action="retry"]'),
+    folder: el.querySelector('[data-action="folder"]'),
+    remove: el.querySelector('[data-action="remove"]'),
+  };
+}
+
+function updateRow(el, job) {
+  const parts = rowParts(el);
+  const label = STATUS_LABELS[job.status] || job.status;
+  const title = job.title || shortenLink(job.input);
+
+  parts.title.textContent = title;
+
+  const meta = [];
+  const hostRelevant =
+    job.host && ["downloading", "paused", "completed"].includes(job.status);
+  if (hostRelevant) meta.push(job.host);
+  if (job.total) meta.push(formatBytes(job.total));
+  else if (job.sizeText) meta.push(job.sizeText);
+  if (job.mirrors && job.mirrors.length) {
+    meta.push(job.mirrors.length + (job.mirrors.length === 1 ? " mirror" : " mirrors"));
+  }
+  if (job.status === "failed" && job.tried && job.tried.length) {
+    meta.push(job.tried.length + " hosts tried");
+  }
+  if (job.filename) meta.push(job.filename);
+  parts.meta.textContent = meta.join(" · ");
+
+  parts.status.textContent = label;
+  parts.status.dataset.state = job.status;
+
+  const total = Number.isFinite(job.total) && job.total > 0 ? job.total : null;
+  const received = Number(job.received) || 0;
+  const progress = job.status === "completed" ? 100 : Math.max(0, Math.min(100, Number(job.progress) || 0));
+  const downloading = job.status === "downloading";
+
+  parts.track.setAttribute("aria-valuenow", String(progress));
+  if (total) {
+    parts.track.setAttribute("aria-valuetext", progress + "%");
+  } else if (downloading) {
+    parts.track.setAttribute("aria-valuetext", "Downloading, size not reported");
+  } else {
+    parts.track.setAttribute("aria-valuetext", label);
+  }
+
+  if (downloading && !total) {
+    parts.fill.classList.add("indeterminate");
+    parts.fill.style.width = "";
+  } else {
+    parts.fill.classList.remove("indeterminate");
+    parts.fill.style.width = progress + "%";
+  }
+
+  if (downloading) {
+    const partsText = [];
+    if (total) {
+      partsText.push(formatBytes(received) + " of " + formatBytes(total));
+    } else if (received > 0) {
+      partsText.push(formatBytes(received));
+    } else {
+      partsText.push("Starting");
+    }
+    const speed = formatSpeed(job.speed);
+    if (speed) partsText.push(speed);
+    parts.progressText.textContent = partsText.join(" · ");
+  } else if (job.status === "resolving") {
+    parts.progressText.textContent = "Reading the page and mirror links";
+  } else if (job.status === "completed") {
+    parts.progressText.textContent = job.filename
+      ? "Saved " + job.filename
+      : "Download finished";
+  } else if (job.status === "paused") {
+    parts.progressText.textContent = total
+      ? formatBytes(received) + " of " + formatBytes(total) + " paused"
+      : "Paused";
+  } else if (job.status === "pending") {
+    parts.progressText.textContent = "Waiting for its turn";
+  } else {
+    parts.progressText.textContent = "";
+  }
+
+  if (job.error) {
+    parts.error.hidden = false;
+    parts.error.textContent = job.error;
+  } else {
+    parts.error.hidden = true;
+    parts.error.textContent = "";
+  }
+
+  const busy = job.status === "downloading" || job.status === "resolving";
+  const paused = job.status === "paused";
+  parts.pause.hidden = !(busy || paused);
+  parts.pause.textContent = paused ? "Resume" : "Pause";
+  parts.pause.disabled = false;
+
+  parts.retry.hidden = !["failed", "unsupported", "completed"].includes(job.status);
+  parts.folder.hidden = job.status !== "completed";
+  parts.remove.disabled = false;
+}
+
+function renderJobs() {
+  const jobs = state.jobs;
+  els.queueEmpty.hidden = jobs.length > 0;
+
+  const seen = new Set();
+  jobs.forEach((job, index) => {
+    let el = rows.get(job.id);
+    if (!el) {
+      el = buildRow();
+      el.dataset.id = job.id;
+      rows.set(job.id, el);
+    }
+    updateRow(el, job);
+    const current = els.jobList.children[index];
+    if (current !== el) {
+      els.jobList.insertBefore(el, current || null);
+    }
+    seen.add(job.id);
+  });
+
+  for (const [id, el] of rows) {
+    if (!seen.has(id)) {
+      el.remove();
+      rows.delete(id);
+    }
+  }
+
+  const counts = { downloading: 0, resolving: 0, pending: 0, paused: 0, completed: 0, failed: 0 };
+  for (const job of jobs) {
+    if (counts[job.status] !== undefined) counts[job.status] += 1;
+  }
+  const summary = [];
+  if (counts.downloading) summary.push(counts.downloading + " downloading");
+  if (counts.resolving) summary.push(counts.resolving + " resolving");
+  if (counts.pending) summary.push(counts.pending + " waiting");
+  if (counts.paused) summary.push(counts.paused + " paused");
+  if (counts.completed) summary.push(counts.completed + " done");
+  if (counts.failed) summary.push(counts.failed + " failed");
+  els.queueSummary.textContent = summary.join(" · ");
+
+  const active = counts.downloading + counts.resolving;
+  els.footerStatus.textContent = active > 0 ? "Working on " + active + " download" + (active === 1 ? "" : "s") : "Ready";
+}
+
+function normalizeGameUrl(value) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^www\./i, "").toLowerCase();
+    return (host + url.pathname).replace(/\/+$/, "").toLowerCase();
+  } catch {
+    return String(value).trim().toLowerCase();
+  }
+}
+
+function jobForUrl(url) {
+  const target = normalizeGameUrl(url);
+  return state.jobs.find((job) => normalizeGameUrl(job.input) === target);
+}
+
+function formatGameDate(iso, fallback) {
+  if (iso) {
+    const date = new Date(iso);
+    if (!Number.isNaN(date.getTime())) return gameDateFormatter.format(date);
+  }
+  if (fallback) return fallback.replace(/^Updated\s*\u00b7\s*/i, "");
+  return "";
+}
+
+function gameMeta(item) {
+  const parts = [];
+  const date = formatGameDate(item.updatedAt, item.updatedLabel);
+  if (date) parts.push("Updated \u00b7 " + date);
+  if (item.views > 0) parts.push(formatCount(item.views) + " views");
+  return parts.join(" \u00b7 ");
+}
+
+function gameDate(item) {
+  return formatGameDate(item.updatedAt, item.updatedLabel);
+}
+
+function cleanErrorMessage(message, fallback) {
+  const text = String(message || "")
+    .replace(/^Error invoking remote method '[^']+':\s*/i, "")
+    .replace(/^Error:\s*/i, "")
+    .trim();
+  return text || fallback;
+}
+
+function clearGameError() {
+  els.gameError.hidden = true;
+  els.gameError.textContent = "";
+}
+
+function showGameError(message) {
+  els.gameError.hidden = false;
+  els.gameError.textContent = cleanErrorMessage(message, "Something went wrong. Try again.");
+}
+
+function setLibraryBusy(busy) {
+  els.gameSearchButton.disabled = busy;
+  els.gameSort.disabled = busy;
+  els.gameMore.disabled = busy;
+  els.gameRetry.disabled = busy;
+  els.gameGrid.setAttribute("aria-busy", busy ? "true" : "false");
+}
+
+function syncAddButtons() {
+  for (const button of document.querySelectorAll(".game-add")) {
+    const url = button.dataset.url;
+    const title = button.dataset.title || "this game";
+    if (!url) continue;
+    if (state.library.adding.has(url)) {
+      button.disabled = true;
+      button.textContent = "Adding";
+      button.dataset.mode = "add";
+      button.setAttribute("aria-label", "Adding " + title + " to the queue");
+    } else if (jobForUrl(url)) {
+      button.disabled = false;
+      button.textContent = "In queue";
+      button.dataset.mode = "open";
+      button.setAttribute("aria-label", "Show " + title + " in the queue");
+    } else {
+      button.disabled = false;
+      button.textContent = "Add";
+      button.dataset.mode = "add";
+      button.setAttribute("aria-label", "Add " + title + " to the queue");
+    }
+  }
+}
+
+function createGameCard(item) {
+  const node = els.gameTemplate.content.firstElementChild.cloneNode(true);
+  node.dataset.url = item.url;
+  node.querySelector(".game-title").textContent = item.title;
+  node.querySelector(".game-meta").textContent = gameMeta(item);
+
+  const art = node.querySelector(".game-art");
+  const img = node.querySelector("img");
+  if (item.image) {
+    img.src = item.image;
+  } else {
+    art.hidden = true;
+  }
+
+  const badges = node.querySelector(".game-badges");
+  if (item.languages && item.languages.length) {
+    badges.hidden = false;
+    badges.textContent = item.languages.join(" \u00b7 ");
+  } else {
+    badges.hidden = true;
+  }
+
+  const add = node.querySelector(".game-add");
+  add.dataset.url = item.url;
+  add.dataset.title = item.title;
+
+  const link = node.querySelector(".game-link");
+  link.href = item.url;
+  link.setAttribute("aria-label", "Open " + item.title + " on Ryuugames");
+
+  return node;
+}
+
+function renderGameItems(items, append) {
+  if (!append) {
+    els.gameGrid.textContent = "";
+    state.library.items = [];
+    state.library.byUrl.clear();
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const item of items) {
+    if (state.library.byUrl.has(item.url)) continue;
+    fragment.appendChild(createGameCard(item));
+    state.library.items.push(item);
+    state.library.byUrl.set(item.url, item);
+  }
+
+  els.gameGrid.appendChild(fragment);
+  syncAddButtons();
+}
+
+function libraryHasFilters() {
+  const library = state.library;
+  return library.categories.length > 0 || library.tags.length > 0 || library.minViews > 0;
+}
+
+function updateLibraryEmpty() {
+  const library = state.library;
+  const filters = libraryHasFilters();
+  let title = "No games found";
+  let body = "The catalog returned no games. Try again.";
+  let label = "";
+  let action = "none";
+
+  if (library.query && filters) {
+    title = "No games match this search and these filters";
+    body = "Try a shorter title, or remove a tag or language filter.";
+    label = "Clear search and filters";
+    action = "both";
+  } else if (library.query) {
+    title = "No games found";
+    body = "Try a shorter title, an RJ code, or a different keyword.";
+    label = "Clear search";
+    action = "query";
+  } else if (filters) {
+    title = "No games match these filters";
+    body = "Remove a tag or language filter, or widen the view count.";
+    label = "Clear filters";
+    action = "filters";
+  }
+
+  els.gameEmptyTitle.textContent = title;
+  els.gameEmptyBody.textContent = body;
+  els.gameClear.textContent = label || "Clear search";
+  els.gameClear.hidden = action === "none";
+  library.emptyAction = action;
+}
+
+function renderTagChips() {
+  els.tagChips.textContent = "";
+  for (const tag of state.library.tags) {
+    const chip = document.createElement("span");
+    chip.className = "filter-chip";
+
+    const name = document.createElement("span");
+    name.className = "filter-chip-name";
+    name.textContent = tag.name;
+    chip.appendChild(name);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.dataset.removeTag = String(tag.id);
+    remove.setAttribute("aria-label", "Remove " + tag.name);
+    remove.textContent = "\u00d7";
+    chip.appendChild(remove);
+
+    els.tagChips.appendChild(chip);
+  }
+}
+
+function syncTagMatch() {
+  const match = state.library.tagMatch;
+  els.tagMatchAll.setAttribute("aria-pressed", match === "all" ? "true" : "false");
+  els.tagMatchAny.setAttribute("aria-pressed", match === "any" ? "true" : "false");
+}
+
+function renderPopularTags() {
+  els.libraryPopularTags.textContent = "";
+  for (const tag of TOP_TAGS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "popular-tag";
+    button.dataset.tagId = String(tag.id);
+    button.dataset.tagName = tag.name;
+    button.textContent = tag.name;
+    const pressed = state.library.tags.some((entry) => entry.id === tag.id);
+    button.setAttribute("aria-pressed", pressed ? "true" : "false");
+    els.libraryPopularTags.appendChild(button);
+  }
+}
+
+function syncFilterControls() {
+  const library = state.library;
+
+  for (const button of els.languageFilter.querySelectorAll("[data-category]")) {
+    const id = Number(button.dataset.category) || 0;
+    const pressed = id ? library.categories.includes(id) : library.categories.length === 0;
+    button.setAttribute("aria-pressed", pressed ? "true" : "false");
+  }
+
+  syncTagMatch();
+  renderPopularTags();
+  renderTagChips();
+  els.viewsFilter.value = String(library.minViews || 0);
+  els.filtersClear.hidden = !libraryHasFilters();
+
+  const activeCount =
+    library.categories.length + library.tags.length + (library.minViews > 0 ? 1 : 0);
+  els.filtersCount.hidden = activeCount === 0;
+  els.filtersCount.textContent = String(activeCount);
+  els.filtersOpen.setAttribute(
+    "aria-label",
+    activeCount ? "Filters, " + activeCount + " active" : "Filters"
+  );
+}
+
+function openLibrary(patch = {}) {
+  const library = state.library;
+
+  if ("query" in patch) library.query = String(patch.query || "");
+  if ("sort" in patch) library.sort = String(patch.sort || "updated");
+  if ("categories" in patch) {
+    library.categories = Array.isArray(patch.categories) ? [...patch.categories] : [];
+  }
+  if ("tags" in patch) {
+    library.tags = Array.isArray(patch.tags)
+      ? patch.tags
+          .map((tag) => ({ id: Number(tag.id), name: String(tag.name || "") }))
+          .filter((tag) => tag.id > 0 && tag.name)
+      : [];
+  }
+  if ("tagMatch" in patch) library.tagMatch = patch.tagMatch === "any" ? "any" : "all";
+  if ("minViews" in patch) library.minViews = Math.max(0, Number(patch.minViews) || 0);
+
+  library.page = 0;
+  library.totalPages = 0;
+  library.total = 0;
+  library.hasMore = false;
+  library.loaded = false;
+
+  els.gameQuery.value = library.query;
+  els.gameSort.value = library.sort;
+  syncFilterControls();
+  setView("library", { focus: true, autoLoad: false });
+  loadLibrary({ reset: true });
+}
+
+function renderQuickPaths() {
+  els.quickPaths.textContent = "";
+  for (const path of QUICK_PATHS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "quick-path";
+    button.dataset.category = path.category ? String(path.category) : "";
+    button.dataset.sort = path.sort;
+
+    const code = document.createElement("span");
+    code.className = "quick-code";
+    code.textContent = path.code;
+
+    const name = document.createElement("span");
+    name.className = "quick-name";
+    name.textContent = path.name;
+
+    button.append(code, name);
+    els.quickPaths.appendChild(button);
+  }
+}
+
+async function loadLibrary({ reset = false, append = false, page } = {}) {
+  const library = state.library;
+  const useInput = reset || !append;
+  const query = useInput ? els.gameQuery.value.trim() : library.query;
+  const sort = useInput ? els.gameSort.value : library.sort;
+  const targetPage = append ? Number(page) || library.page + 1 : 1;
+  const ticket = ++library.ticket;
+  const options = {
+    query,
+    sort,
+    page: targetPage,
+    categories: library.categories,
+    tags: library.tags.map((tag) => tag.id),
+    tagMatch: library.tagMatch,
+    minViews: library.minViews,
+  };
+
+  library.lastRequest = { ...options, append };
+  library.loading = true;
+  setLibraryBusy(true);
+  clearGameError();
+  els.gameRetry.hidden = true;
+  els.gameEmpty.hidden = true;
+
+  if (append) {
+    els.gameStatus.textContent = "Loading more games\u2026";
+  } else {
+    els.gameGrid.textContent = "";
+    library.items = [];
+    library.byUrl.clear();
+    els.gameMore.hidden = true;
+    els.gameStatus.textContent = query
+      ? "Searching for \"" + query + "\"\u2026"
+      : "Loading the library\u2026";
+  }
+
+  try {
+    const result = await api.browseLibrary(options);
+    if (ticket !== library.ticket) return;
+
+    library.loaded = true;
+    library.query = result.query;
+    library.sort = result.sort;
+    library.page = result.page;
+    library.totalPages = result.totalPages;
+    library.total = result.total;
+    library.hasMore = result.hasMore;
+    library.categories = result.categories;
+    library.tagMatch = result.tagMatch;
+    library.minViews = result.minViews;
+
+    renderGameItems(result.items, append);
+
+    const total = library.total || 0;
+    els.resultCount.textContent = formatCount(total);
+    els.resultsCaption.textContent =
+      total > 0
+        ? "Page " +
+          result.page +
+          " of " +
+          Math.max(1, result.totalPages) +
+          " \u00b7 18 games per page"
+        : "";
+
+    const empty = library.items.length === 0;
+    els.gameEmpty.hidden = !empty;
+    els.gameMore.hidden = empty || !result.hasMore;
+    syncFilterControls();
+    els.gameStatus.textContent = "";
+
+    if (empty) {
+      updateLibraryEmpty();
+    }
+  } catch (error) {
+    if (ticket !== library.ticket) return;
+    showGameError(error && error.message ? error.message : "Could not load the library.");
+    els.gameRetry.hidden = false;
+    els.gameMore.hidden = true;
+    els.gameEmpty.hidden = true;
+    els.gameStatus.textContent = "";
+  } finally {
+    if (ticket === library.ticket) {
+      library.loading = false;
+      setLibraryBusy(false);
+    }
+  }
+}
+
+function clearHomeError() {
+  els.homeError.hidden = true;
+  els.homeError.textContent = "";
+}
+
+function showHomeError(message) {
+  els.homeError.hidden = false;
+  els.homeError.textContent = cleanErrorMessage(
+    message,
+    "Recommendations could not load. Try again."
+  );
+}
+
+function renderHome(data) {
+  els.homeSections.textContent = "";
+
+  const pools = data.sections.map((section) => section.items);
+  const mosaic = [];
+  const seen = new Set();
+  for (let index = 0; mosaic.length < 7 && index < 8; index += 1) {
+    for (const pool of pools) {
+      const item = pool[index];
+      if (!item || seen.has(item.url)) continue;
+      seen.add(item.url);
+      mosaic.push(item);
+      if (mosaic.length >= 7) break;
+    }
+  }
+
+  if (mosaic.length) {
+    const list = document.createElement("ul");
+    list.className = "home-mosaic";
+
+    for (const item of mosaic) {
+      const li = document.createElement("li");
+      li.className = "feature-item";
+
+      const link = document.createElement("a");
+      link.className = "feature-link";
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      link.setAttribute("aria-label", "Open " + item.title + " on Ryuugames");
+
+      if (item.image) {
+        const isLead = mosaic[0] === item;
+        const img = document.createElement("img");
+        img.src = item.image;
+        img.alt = "";
+        img.width = 640;
+        img.height = 360;
+        img.loading = isLead ? "eager" : "lazy";
+        if (isLead) img.setAttribute("fetchpriority", "high");
+        img.decoding = "async";
+        link.appendChild(img);
+      }
+
+      const copy = document.createElement("div");
+      copy.className = "feature-copy";
+
+      const title = document.createElement("p");
+      title.className = "feature-title";
+      title.textContent = item.title;
+
+      const metaParts = [];
+      const date = gameDate(item);
+      if (date) metaParts.push(date);
+      if (item.views > 0) metaParts.push(formatCount(item.views) + " views");
+
+      const meta = document.createElement("p");
+      meta.className = "feature-meta";
+      meta.textContent = metaParts.join(" \u00b7 ");
+      if (!meta.textContent) meta.hidden = true;
+
+      copy.append(title, meta);
+      link.appendChild(copy);
+      li.appendChild(link);
+      list.appendChild(li);
+    }
+
+    els.homeSections.appendChild(list);
+  }
+
+  const sections = data.sections.filter(
+    (section) => (section.key === "newEnglish" || section.key === "latest") && section.items.length
+  );
+
+  for (const section of sections) {
+    const wrap = document.createElement("section");
+    wrap.className = "home-section";
+
+    const head = document.createElement("div");
+    head.className = "home-section-head";
+
+    const title = document.createElement("h2");
+    title.className = "home-section-title";
+    title.textContent = section.title;
+
+    const see = document.createElement("button");
+    see.type = "button";
+    see.className = "home-section-link";
+    see.textContent = "See all";
+    see.setAttribute("aria-label", "See all " + section.title);
+    see.addEventListener("click", () => {
+      openLibrary({
+        query: "",
+        sort: section.sort,
+        categories: Array.isArray(section.categories) ? section.categories : [],
+        tags: [],
+        tagMatch: "all",
+        minViews: 0,
+      });
+    });
+
+    head.append(title, see);
+
+    const grid = document.createElement("div");
+    grid.className = "release-grid";
+
+    for (const item of section.items.slice(0, 6)) {
+      const row = document.createElement("div");
+      row.className = "release-item";
+
+      const link = document.createElement("a");
+      link.className = "release-link";
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noreferrer noopener";
+      link.setAttribute("aria-label", "Open " + item.title + " on Ryuugames");
+
+      if (item.image) {
+        const thumb = document.createElement("span");
+        thumb.className = "release-thumb";
+        const img = document.createElement("img");
+        img.src = item.image;
+        img.alt = "";
+        img.width = 640;
+        img.height = 360;
+        img.loading = "lazy";
+        img.decoding = "async";
+        thumb.appendChild(img);
+        link.appendChild(thumb);
+      }
+
+      const copy = document.createElement("span");
+      copy.className = "release-copy";
+
+      const itemTitle = document.createElement("h3");
+      itemTitle.className = "release-title";
+      itemTitle.textContent = item.title;
+
+      const date = document.createElement("p");
+      date.className = "release-date";
+      date.textContent = gameDate(item);
+      if (!date.textContent) date.hidden = true;
+
+      copy.append(itemTitle, date);
+      link.appendChild(copy);
+
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "btn btn-small game-add";
+      add.textContent = "Add";
+      add.dataset.url = item.url;
+      add.dataset.title = item.title;
+      add.setAttribute("aria-label", "Add " + item.title + " to the queue");
+
+      row.append(link, add);
+      grid.appendChild(row);
+    }
+
+    wrap.append(head, grid);
+    els.homeSections.appendChild(wrap);
+  }
+
+  const hasContent = mosaic.length > 0 || sections.length > 0;
+  els.homeSections.hidden = !hasContent;
+  els.homeEmpty.hidden = hasContent;
+  els.homeTags.hidden = false;
+
+  els.homeTagCloud.textContent = "";
+  for (const tag of TOP_TAGS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tag-cloud-chip";
+    button.dataset.tagId = String(tag.id);
+    button.dataset.tagName = tag.name;
+    button.textContent = tag.name;
+    els.homeTagCloud.appendChild(button);
+  }
+
+  syncAddButtons();
+}
+
+async function loadHome() {
+  const home = state.home;
+  if (home.loading) return;
+  const ticket = ++home.ticket;
+  home.loading = true;
+
+  clearHomeError();
+  els.homeRetryWrap.hidden = true;
+  els.homeEmpty.hidden = true;
+  els.homeStatus.textContent = "Loading recommendations\u2026";
+
+  try {
+    const data = await api.homeSections();
+    if (ticket !== home.ticket) return;
+    home.data = data;
+    home.loaded = true;
+    els.homeStatus.textContent = "";
+    renderHome(data);
+  } catch (error) {
+    if (ticket !== home.ticket) return;
+    home.loaded = false;
+    els.homeSections.hidden = true;
+    els.homeTags.hidden = true;
+    els.homeEmpty.hidden = true;
+    els.homeStatus.textContent = "";
+    showHomeError(
+      error && error.message ? error.message : "Could not load recommendations."
+    );
+    els.homeRetryWrap.hidden = false;
+  } finally {
+    if (ticket === home.ticket) home.loading = false;
+  }
+}
+
+function clearTagError() {
+  els.tagError.hidden = true;
+  els.tagError.textContent = "";
+}
+
+function showTagError(message) {
+  els.tagError.hidden = false;
+  els.tagError.textContent = cleanErrorMessage(message, "Tags could not load. Try again.");
+}
+
+function countLabel(count) {
+  const value = Number(count) || 0;
+  return formatCount(value) + " " + (value === 1 ? "game" : "games");
+}
+
+function renderTagResults() {
+  const search = state.tagsSearch;
+  els.tagResults.textContent = "";
+
+  for (const item of search.results) {
+    const selected = state.library.tags.some((tag) => tag.id === item.id);
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tag-result";
+    button.dataset.tagId = String(item.id);
+    button.setAttribute("aria-pressed", selected ? "true" : "false");
+
+    const name = document.createElement("span");
+    name.className = "tag-result-name";
+    name.textContent = item.name;
+
+    const meta = document.createElement("span");
+    meta.className = "tag-result-meta";
+    meta.textContent = (selected ? "Selected \u00b7 " : "") + countLabel(item.count);
+
+    button.append(name, meta);
+    button.addEventListener("click", () => toggleLibraryTag(item));
+    li.appendChild(button);
+    els.tagResults.appendChild(li);
+  }
+}
+
+function toggleLibraryTag(item) {
+  const library = state.library;
+  const index = library.tags.findIndex((tag) => tag.id === item.id);
+
+  if (index >= 0) {
+    library.tags.splice(index, 1);
+  } else if (library.tags.length >= 20) {
+    els.tagStatus.textContent = "You can select up to 20 tags.";
+    return;
+  } else {
+    library.tags.push({ id: item.id, name: item.name });
+  }
+
+  clearTagError();
+  syncFilterControls();
+  renderTagResults();
+
+  const target =
+    els.tagResults.querySelector('[data-tag-id="' + item.id + '"]') ||
+    els.libraryPopularTags.querySelector('[data-tag-id="' + item.id + '"]');
+  if (target) target.focus();
+
+  loadLibrary({ reset: true });
+}
+
+async function loadTagResults(query) {
+  const search = state.tagsSearch;
+  const ticket = ++search.ticket;
+  search.query = query;
+  search.loading = true;
+
+  clearTagError();
+  els.tagRetry.hidden = true;
+
+  if (!query) {
+    search.loading = false;
+    search.results = [];
+    els.tagResults.textContent = "";
+    els.tagStatus.textContent = "";
+    els.tagResults.setAttribute("aria-busy", "false");
+    return;
+  }
+
+  els.tagStatus.textContent = "Searching tags\u2026";
+  els.tagResults.setAttribute("aria-busy", "true");
+
+  try {
+    const items = await api.searchTags(query);
+    if (ticket !== search.ticket) return;
+    search.results = items;
+    renderTagResults();
+
+    if (!items.length) {
+      els.tagStatus.textContent = "No tags match that name.";
+    } else {
+      els.tagStatus.textContent =
+        items.length + (items.length === 1 ? " matching tag" : " matching tags");
+    }
+  } catch (error) {
+    if (ticket !== search.ticket) return;
+    search.results = [];
+    els.tagResults.textContent = "";
+    els.tagStatus.textContent = "";
+    showTagError(error && error.message ? error.message : "Could not load tags.");
+    els.tagRetry.hidden = false;
+  } finally {
+    if (ticket === search.ticket) {
+      search.loading = false;
+      els.tagResults.setAttribute("aria-busy", "false");
+    }
+  }
+}
+
+function setView(name, { focus = true, autoLoad = true } = {}) {
+  if (name !== "home" && name !== "queue" && name !== "library") return;
+  state.view = name;
+
+  for (const tab of viewTabs) {
+    const active = tab.dataset.view === name;
+    tab.classList.toggle("is-active", active);
+    if (active) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+
+  els.viewHome.hidden = name !== "home";
+  els.viewQueue.hidden = name !== "queue";
+  els.viewLibrary.hidden = name !== "library";
+
+  if (name === "home") {
+    if (autoLoad && !state.home.loaded && !state.home.loading) loadHome();
+  } else if (name === "library") {
+    els.viewLibrary.classList.remove("filters-open");
+    els.filtersOpen.setAttribute("aria-expanded", "false");
+    if (autoLoad && !state.library.loaded && !state.library.loading) {
+      loadLibrary({ reset: true });
+    }
+    if (focus) els.gameQuery.focus();
+  } else if (focus) {
+    els.links.focus();
+  }
+}
+
+async function addLinks(text) {
+  const links = parseLinks(text);
+  if (!links.length) {
+    els.addError.hidden = false;
+    els.addError.textContent = "Paste at least one link.";
+    return;
+  }
+
+  const invalid = links.filter((link) => !isRyuugamesLink(link));
+  if (invalid.length) {
+    els.addError.hidden = false;
+    els.addError.textContent =
+      "Only ryuugames.com links work here. Remove: " + invalid.slice(0, 2).join(", ");
+    return;
+  }
+
+  els.addError.hidden = true;
+  els.addButton.disabled = true;
+  try {
+    for (const link of links) {
+      await api.addJob(link);
+    }
+    els.links.value = "";
+    els.links.focus();
+  } catch (error) {
+    els.addError.hidden = false;
+    els.addError.textContent = error && error.message ? error.message : "Could not add the link.";
+  } finally {
+    els.addButton.disabled = false;
+  }
+}
+
+function renderPriority() {
+  const priority = (state.settings && state.settings.hostPriority) || HOST_ORDER_FALLBACK;
+  els.priorityList.textContent = "";
+  priority.forEach((name, index) => {
+    const li = document.createElement("li");
+    const label = document.createElement("span");
+    label.className = "priority-name";
+    label.textContent = name;
+
+    const actions = document.createElement("div");
+    actions.className = "priority-actions";
+
+    const up = document.createElement("button");
+    up.type = "button";
+    up.className = "btn btn-small";
+    up.textContent = "Up";
+    up.setAttribute("aria-label", "Move " + name + " up");
+    up.disabled = index === 0;
+    up.addEventListener("click", () => movePriority(index, -1));
+
+    const down = document.createElement("button");
+    down.type = "button";
+    down.className = "btn btn-small";
+    down.textContent = "Down";
+    down.setAttribute("aria-label", "Move " + name + " down");
+    down.disabled = index === priority.length - 1;
+    down.addEventListener("click", () => movePriority(index, 1));
+
+    actions.append(up, down);
+    li.append(label, actions);
+    els.priorityList.appendChild(li);
+  });
+}
+
+async function movePriority(index, direction) {
+  const priority = [...((state.settings && state.settings.hostPriority) || HOST_ORDER_FALLBACK)];
+  const target = index + direction;
+  if (target < 0 || target >= priority.length) return;
+  [priority[index], priority[target]] = [priority[target], priority[index]];
+  state.settings = await api.updateSettings({ hostPriority: priority });
+  renderPriority();
+}
+
+async function loadSettings() {
+  state.settings = await api.getSettings();
+  els.downloadDir.value = state.settings.downloadDir || "";
+  renderPriority();
+}
+
+async function openSettings() {
+  await loadSettings();
+  els.settingsDialog.showModal();
+}
+
+els.addForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  addLinks(els.links.value);
+});
+
+els.jobList.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-action]");
+  if (!button) return;
+  const item = button.closest(".job");
+  if (!item) return;
+  const id = item.dataset.id;
+  const action = button.dataset.action;
+  try {
+    if (action === "pause") {
+      const job = state.jobs.find((entry) => entry.id === id);
+      if (job && job.status === "paused") await api.resumeJob(id);
+      else await api.pauseJob(id);
+    } else if (action === "retry") {
+      await api.retryJob(id);
+    } else if (action === "folder") {
+      await api.openFolder(id);
+    } else if (action === "remove") {
+      await api.removeJob(id);
+    }
+  } catch (error) {
+    els.footerStatus.textContent = error && error.message ? error.message : "Action failed";
+  }
+});
+
+els.openSettings.addEventListener("click", openSettings);
+els.settingsClose.addEventListener("click", () => els.settingsDialog.close());
+
+els.chooseDir.addEventListener("click", async () => {
+  const dir = await api.chooseDir();
+  if (dir) {
+    state.settings = await api.getSettings();
+    els.downloadDir.value = dir;
+  }
+});
+
+els.openDownloads.addEventListener("click", () => api.openDownloads());
+
+for (const tab of viewTabs) {
+  tab.addEventListener("click", () => setView(tab.dataset.view));
+}
+
+els.headerSearch.addEventListener("click", () => setView("library"));
+
+els.quickPaths.addEventListener("click", (event) => {
+  const button = event.target.closest(".quick-path");
+  if (!button) return;
+  const category = Number(button.dataset.category) || 0;
+  openLibrary({
+    query: "",
+    sort: button.dataset.sort || "updated",
+    categories: category ? [category] : [],
+    tags: [],
+    tagMatch: "all",
+    minViews: 0,
+  });
+});
+
+els.homeTagCloud.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tag-id]");
+  if (!button) return;
+  openLibrary({
+    query: "",
+    sort: "updated",
+    categories: [],
+    tags: [{ id: Number(button.dataset.tagId), name: button.dataset.tagName || "" }],
+    tagMatch: "all",
+    minViews: 0,
+  });
+});
+
+els.homeRetry.addEventListener("click", () => loadHome());
+
+els.homeLibrary.addEventListener("click", () => {
+  openLibrary({
+    query: "",
+    sort: "updated",
+    categories: [],
+    tags: [],
+    tagMatch: "all",
+    minViews: 0,
+  });
+});
+
+els.languageFilter.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-category]");
+  if (!button) return;
+  const id = Number(button.dataset.category) || 0;
+  const library = state.library;
+
+  if (!id) {
+    library.categories = [];
+  } else {
+    const next = new Set(library.categories);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    library.categories = [...next];
+  }
+
+  syncFilterControls();
+  loadLibrary({ reset: true });
+});
+
+els.viewsFilter.addEventListener("change", () => {
+  state.library.minViews = Number(els.viewsFilter.value) || 0;
+  syncFilterControls();
+  loadLibrary({ reset: true });
+});
+
+els.filtersClear.addEventListener("click", () => {
+  const library = state.library;
+  library.categories = [];
+  library.tags = [];
+  library.tagMatch = "all";
+  library.minViews = 0;
+  syncFilterControls();
+  renderTagResults();
+  loadLibrary({ reset: true });
+  els.tagSearchInput.focus();
+});
+
+els.tagChips.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-remove-tag]");
+  if (!button) return;
+  const id = Number(button.dataset.removeTag);
+  state.library.tags = state.library.tags.filter((tag) => tag.id !== id);
+  syncFilterControls();
+  renderTagResults();
+  loadLibrary({ reset: true });
+  els.tagSearchInput.focus();
+});
+
+els.libraryPopularTags.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-tag-id]");
+  if (!button) return;
+  toggleLibraryTag({
+    id: Number(button.dataset.tagId),
+    name: button.dataset.tagName || "",
+  });
+});
+
+els.tagMatchAll.addEventListener("click", () => {
+  state.library.tagMatch = "all";
+  syncTagMatch();
+  if (state.library.tags.length) loadLibrary({ reset: true });
+});
+
+els.tagMatchAny.addEventListener("click", () => {
+  state.library.tagMatch = "any";
+  syncTagMatch();
+  if (state.library.tags.length) loadLibrary({ reset: true });
+});
+
+els.tagRetry.addEventListener("click", () => loadTagResults(els.tagSearchInput.value.trim()));
+
+let tagSearchTimer = 0;
+els.tagSearchInput.addEventListener("input", () => {
+  clearTimeout(tagSearchTimer);
+  const query = els.tagSearchInput.value.trim();
+  tagSearchTimer = setTimeout(() => loadTagResults(query), 250);
+});
+
+els.tagSearchInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  const query = els.tagSearchInput.value.trim();
+
+  if (!els.tagError.hidden) {
+    loadTagResults(query);
+    return;
+  }
+  if (state.tagsSearch.loading || query !== state.tagsSearch.query) {
+    clearTimeout(tagSearchTimer);
+    loadTagResults(query);
+    return;
+  }
+
+  const first = state.tagsSearch.results[0];
+  if (first) toggleLibraryTag(first);
+});
+
+els.filtersOpen.addEventListener("click", () => {
+  const open = els.viewLibrary.classList.toggle("filters-open");
+  els.filtersOpen.setAttribute("aria-expanded", open ? "true" : "false");
+  if (!open) return;
+  els.filtersHeading.focus();
+  els.filtersPanel.scrollIntoView({
+    block: "start",
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+});
+
+els.filtersClose.addEventListener("click", () => {
+  els.viewLibrary.classList.remove("filters-open");
+  els.filtersOpen.setAttribute("aria-expanded", "false");
+  els.filtersOpen.focus();
+});
+
+els.gameForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  loadLibrary({ reset: true });
+});
+
+els.gameSort.addEventListener("change", () => loadLibrary({ reset: true }));
+
+els.gameMore.addEventListener("click", () => loadLibrary({ append: true }));
+
+els.gameRetry.addEventListener("click", () => {
+  const request = state.library.lastRequest;
+  if (request && request.append) loadLibrary({ append: true, page: request.page });
+  else loadLibrary({ reset: true });
+});
+
+els.gameClear.addEventListener("click", () => {
+  const action = state.library.emptyAction;
+  const library = state.library;
+
+  if (action === "query" || action === "both") els.gameQuery.value = "";
+  if (action === "filters" || action === "both") {
+    library.categories = [];
+    library.tags = [];
+    library.tagMatch = "all";
+    library.minViews = 0;
+  }
+
+  syncFilterControls();
+  loadLibrary({ reset: true });
+  els.gameQuery.focus();
+});
+
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest(".game-add");
+  if (!button) return;
+  const url = button.dataset.url;
+  if (!url) return;
+
+  if (button.dataset.mode === "open") {
+    setView("queue");
+    return;
+  }
+
+  const library = state.library;
+  if (library.adding.has(url)) return;
+  const title = button.dataset.title || "the game";
+  library.adding.add(url);
+  clearGameError();
+  syncAddButtons();
+
+  try {
+    await api.addJob(url);
+    if (state.view === "library") {
+      els.gameStatus.textContent = "Added " + title + " to the queue.";
+    } else {
+      els.footerStatus.textContent = "Added to the queue.";
+    }
+  } catch (error) {
+    const message = cleanErrorMessage(error && error.message, "Could not add the game.");
+    if (state.view === "library") showGameError(message);
+    else els.footerStatus.textContent = message;
+  } finally {
+    library.adding.delete(url);
+    syncAddButtons();
+  }
+});
+
+els.settingsDialog.addEventListener("click", (event) => {
+  if (event.target === els.settingsDialog) els.settingsDialog.close();
+});
+
+api.onJobs((jobs) => {
+  state.jobs = jobs;
+  renderJobs();
+  syncAddButtons();
+});
+
+renderQuickPaths();
+syncFilterControls();
+setView("home", { focus: false });
+
+(async function init() {
+  els.footerVersion.textContent = "v" + (await api.getVersion());
+  await loadSettings();
+  state.jobs = await api.getJobs();
+  renderJobs();
+  syncAddButtons();
+})();

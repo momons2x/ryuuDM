@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("ryuudm", {
+  getVersion: () => ipcRenderer.invoke("app:version"),
+  getSettings: () => ipcRenderer.invoke("settings:get"),
+  updateSettings: (patch) => ipcRenderer.invoke("settings:update", patch),
+  chooseDir: () => ipcRenderer.invoke("dialog:choose-dir"),
+
+  getJobs: () => ipcRenderer.invoke("jobs:get"),
+  addJob: (input) => ipcRenderer.invoke("job:add", input),
+  pauseJob: (id) => ipcRenderer.invoke("job:pause", id),
+  resumeJob: (id) => ipcRenderer.invoke("job:resume", id),
+  retryJob: (id) => ipcRenderer.invoke("job:retry", id),
+  removeJob: (id) => ipcRenderer.invoke("job:remove", id),
+  openFolder: (id) => ipcRenderer.invoke("job:open-folder", id),
+  openUrl: (id) => ipcRenderer.invoke("job:open-url", id),
+  openDownloads: () => ipcRenderer.invoke("shell:open-downloads"),
+  browseLibrary: (options) => ipcRenderer.invoke("discover:browse", options),
+  homeSections: () => ipcRenderer.invoke("discover:home"),
+  searchTags: (query) => ipcRenderer.invoke("discover:tags", query),
+
+  onJobs: (callback) => {
+    const listener = (_event, jobs) => callback(jobs);
+    ipcRenderer.on("jobs:update", listener);
+    return () => ipcRenderer.removeListener("jobs:update", listener);
+  },
+});
