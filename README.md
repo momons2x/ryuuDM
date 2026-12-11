@@ -7,9 +7,9 @@ The library is a maze of covers, tags, and pages that hide their files behind a 
 ## What it does
 
 - **Home.** A featured mosaic, New English releases, Latest updates, and a row of popular tags. Open a cover for the game page, or add a release straight from the list.
-- **Library.** Search by title or code. Narrow by Japanese, English, or machine translation. Stack tags with Match all or Match any, set a minimum view count, sort, and page through the results.
+- **Library.** Search by title or code. Narrow by Japanese, English, or machine translation. Stack tags with Match all or Match any, set a minimum view count, sort, and page through the results. Blacklist tags you never want to see, and those games stay out of the library and home page.
 - **Queue.** Add a game from the library or paste a supported game page. RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Paused transfers keep their place and resume later.
-- **Settings.** Choose the download folder and reorder the mirror hosts.
+- **Settings.** Choose the download folder, reorder the mirror hosts, and manage your blacklisted tags.
 
 ## Run it
 

@@ -1,11 +1,12 @@
 {
   "name": "ryuudm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "RyuuDM - Ryuugames download manager",
   "main": "src/main/index.js",
   "scripts": {
     "start": "electron .",
-    "resolve": "node test/resolve-test.js"
+    "resolve": "node test/resolve-test.js",
+    "test": "node test/blacklist-test.js"
   },
   "dependencies": {
     "megajs": "^1.3.7"

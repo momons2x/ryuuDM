@@ -2,9 +2,11 @@ const { httpGetText, isChallengePage } = require("./curl");
 
 const LIBRARY_URL = "https://www.ryuugames.com/advanced-search/";
 const TAGS_URL = "https://www.ryuugames.com/wp-json/wp/v2/tags";
+const POSTS_URL = "https://www.ryuugames.com/wp-json/wp/v2/posts";
 const SORTS = new Set(["updated", "newest", "views", "popular7", "az", "za"]);
 const CATEGORY_IDS = new Set([123, 903, 22377]);
 const MAX_TAGS = 20;
+const MAX_EXCLUDE_TAGS = 100;
 const PAGE_SIZE = 18;
 
 const HOME_SECTIONS = [
@@ -90,6 +92,7 @@ function parseCards(html) {
     const href = (openTag.match(/\bhref="([^"]+)"/) || [])[1];
     if (!href || !/^https?:\/\/www\.ryuugames\.com\//i.test(href)) continue;
     if (seen.has(href)) continue;
+    const postId = Number((openTag.match(/\bdata-post="(\d+)"/) || [])[1]) || 0;
 
     let title = cleanText((block.match(/<h3 class="card-title">([\s\S]*?)<\/h3>/) || [])[1]);
     if (!title) continue;
@@ -115,6 +118,7 @@ function parseCards(html) {
     seen.add(href);
     items.push({
       url: href,
+      postId,
       title,
       image,
       languages,
@@ -154,6 +158,67 @@ function cleanTagIds(value) {
   );
 }
 
+function cleanExcludeTagIds(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map(Number).filter((id) => Number.isInteger(id) && id > 0))].slice(
+    0,
+    MAX_EXCLUDE_TAGS
+  );
+}
+
+// The advanced search can only include tags, so a blacklist is applied here: look up the
+// tags of the games on this page, then drop the ones that carry an excluded tag.
+async function fetchPostTags(postIds) {
+  const ids = [...new Set(postIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (!ids.length) return new Map();
+
+  const url = new URL(POSTS_URL);
+  url.searchParams.set("include", ids.join(","));
+  url.searchParams.set("per_page", "100");
+  url.searchParams.set("_fields", "id,tags");
+
+  const { status, text } = await httpGetText(url.href, { timeout: 30000 });
+  if (isChallengePage(status, text)) {
+    throw new Error("Ryuugames is challenging the request. Try again in a moment.");
+  }
+  if (status !== 200) {
+    throw new Error("Ryuugames returned HTTP " + status + " for game tags.");
+  }
+
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("Ryuugames returned an unexpected tag response.");
+  }
+  if (!Array.isArray(data)) {
+    throw new Error("Ryuugames returned an unexpected tag response.");
+  }
+
+  const byPost = new Map();
+  for (const post of data) {
+    const id = Number(post && post.id);
+    if (!id) continue;
+    const tags = Array.isArray(post.tags) ? post.tags.map(Number) : [];
+    byPost.set(id, new Set(tags));
+  }
+  return byPost;
+}
+
+// A game whose tags were not returned is kept: a missing lookup must not hide the library.
+function excludeByTags(items, tagsByPost, excludeTags) {
+  const blocked = new Set(excludeTags.map(Number));
+  if (!blocked.size) return items;
+  return items.filter((item) => {
+    const tags = tagsByPost.get(Number(item.postId));
+    if (!tags) return true;
+    for (const tag of tags) {
+      if (blocked.has(tag)) return false;
+    }
+    return true;
+  });
+}
+
 async function browse({
   query = "",
   sort = "updated",
@@ -162,6 +227,7 @@ async function browse({
   tags = [],
   tagMatch = "all",
   minViews = 0,
+  excludeTags = [],
 } = {}) {
   const cleanQuery = String(query || "").trim().slice(0, 120);
   const cleanSort = SORTS.has(sort) ? sort : "updated";
@@ -170,6 +236,7 @@ async function browse({
   const cleanTags = cleanTagIds(tags);
   const cleanTagMatch = tagMatch === "any" ? "any" : "all";
   const cleanMinViews = Math.max(0, Math.min(100000000, Math.floor(Number(minViews) || 0)));
+  const cleanExcludeTags = cleanExcludeTagIds(excludeTags);
 
   const url = new URL(LIBRARY_URL);
   if (cleanQuery) url.searchParams.set("q", cleanQuery);
@@ -191,6 +258,15 @@ async function browse({
   }
 
   const items = parseCards(text);
+  let visibleItems = items;
+  if (cleanExcludeTags.length && items.length) {
+    try {
+      const tagsByPost = await fetchPostTags(items.map((item) => item.postId));
+      visibleItems = excludeByTags(items, tagsByPost, cleanExcludeTags);
+    } catch {
+      // A tag lookup failure keeps the page usable rather than hiding every result.
+    }
+  }
   const info = parsePageInfo(text, cleanPage);
   const total = parseTotal(text) || info.totalGames;
   let totalPages = info.totalPages;
@@ -198,7 +274,7 @@ async function browse({
   if (!totalPages) totalPages = cleanPage;
 
   return {
-    items,
+    items: visibleItems,
     query: cleanQuery,
     sort: cleanSort,
     page: info.page || cleanPage,
@@ -209,17 +285,28 @@ async function browse({
     tags: cleanTags,
     tagMatch: cleanTagMatch,
     minViews: cleanMinViews,
+    excludeTags: cleanExcludeTags,
+    excludedRemoved: items.length - visibleItems.length,
   };
 }
 
 let homeCache = null;
 
-async function homeSections() {
-  if (homeCache && homeCache.expires > Date.now()) return homeCache.data;
+async function homeSections(excludeTags = []) {
+  const cleanExcludeTags = cleanExcludeTagIds(excludeTags);
+  const cacheKey = cleanExcludeTags.join(",");
+  if (homeCache && homeCache.key === cacheKey && homeCache.expires > Date.now()) {
+    return homeCache.data;
+  }
 
   const settled = await Promise.allSettled(
     HOME_SECTIONS.map((section) =>
-      browse({ categories: section.categories, sort: section.sort, page: 1 })
+      browse({
+        categories: section.categories,
+        sort: section.sort,
+        page: 1,
+        excludeTags: cleanExcludeTags,
+      })
     )
   );
 
@@ -246,7 +333,7 @@ async function homeSections() {
 
   const data = { sections, tags: POPULAR_TAGS };
   if (sections.length === HOME_SECTIONS.length) {
-    homeCache = { data, expires: Date.now() + 120000 };
+    homeCache = { key: cacheKey, data, expires: Date.now() + 120000 };
   }
   return data;
 }
@@ -296,5 +383,8 @@ module.exports = {
   parsePageInfo,
   parseTotal,
   decodeEntities,
+  fetchPostTags,
+  excludeByTags,
+  cleanExcludeTagIds,
   SORTS,
 };

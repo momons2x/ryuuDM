@@ -36,6 +36,12 @@ const state = {
     loading: false,
     ticket: 0,
   },
+  blacklistSearch: {
+    results: [],
+    query: "",
+    loading: false,
+    ticket: 0,
+  },
 };
 
 const els = {
@@ -104,6 +110,12 @@ const els = {
   tagMatchAll: document.getElementById("tag-match-all"),
   tagMatchAny: document.getElementById("tag-match-any"),
   libraryPopularTags: document.getElementById("library-popular-tags"),
+  blacklistInput: document.getElementById("blacklist-input"),
+  blacklistStatus: document.getElementById("blacklist-status"),
+  blacklistError: document.getElementById("blacklist-error"),
+  blacklistRetry: document.getElementById("blacklist-retry"),
+  blacklistChips: document.getElementById("blacklist-chips"),
+  blacklistResults: document.getElementById("blacklist-results"),
 };
 
 const viewTabs = [...document.querySelectorAll(".view-tab")];
@@ -739,13 +751,17 @@ async function loadLibrary({ reset = false, append = false, page } = {}) {
         : "";
 
     const empty = library.items.length === 0;
-    els.gameEmpty.hidden = !empty;
-    els.gameMore.hidden = empty || !result.hasMore;
+    const more = Boolean(result.hasMore);
+    els.gameEmpty.hidden = !empty || more;
+    els.gameMore.hidden = !more;
     syncFilterControls();
     els.gameStatus.textContent = "";
 
-    if (empty) {
+    if (empty && !more) {
       updateLibraryEmpty();
+    } else if (empty && more) {
+      els.gameStatus.textContent =
+        "These results were hidden by your tag blacklist. Load more to keep browsing.";
     }
   } catch (error) {
     if (ticket !== library.ticket) return;
@@ -1033,9 +1049,10 @@ function renderTagResults() {
   }
 }
 
-function toggleLibraryTag(item) {
+async function toggleLibraryTag(item) {
   const library = state.library;
   const index = library.tags.findIndex((tag) => tag.id === item.id);
+  let clearFromBlacklist = false;
 
   if (index >= 0) {
     library.tags.splice(index, 1);
@@ -1044,9 +1061,22 @@ function toggleLibraryTag(item) {
     return;
   } else {
     library.tags.push({ id: item.id, name: item.name });
+    clearFromBlacklist = blacklistedTags().some((tag) => tag.id === item.id);
   }
 
   clearTagError();
+
+  if (clearFromBlacklist) {
+    const next = blacklistedTags().filter((tag) => tag.id !== item.id);
+    try {
+      state.settings = await api.updateSettings({ blacklistedTags: next });
+      renderBlacklistChips();
+      renderBlacklistResults();
+    } catch {
+      // A failed blacklist save must not block the include filter.
+    }
+  }
+
   syncFilterControls();
   renderTagResults();
 
@@ -1102,6 +1132,174 @@ async function loadTagResults(query) {
     if (ticket === search.ticket) {
       search.loading = false;
       els.tagResults.setAttribute("aria-busy", "false");
+    }
+  }
+}
+
+function blacklistedTags() {
+  const list = state.settings && state.settings.blacklistedTags;
+  return Array.isArray(list) ? list : [];
+}
+
+function clearBlacklistError() {
+  els.blacklistError.hidden = true;
+  els.blacklistError.textContent = "";
+}
+
+function showBlacklistError(message) {
+  els.blacklistError.hidden = false;
+  els.blacklistError.textContent = cleanErrorMessage(
+    message,
+    "Tags could not load. Try again."
+  );
+}
+
+function renderBlacklistChips() {
+  els.blacklistChips.textContent = "";
+  for (const tag of blacklistedTags()) {
+    const chip = document.createElement("span");
+    chip.className = "filter-chip is-excluded";
+
+    const name = document.createElement("span");
+    name.className = "filter-chip-name";
+    name.textContent = tag.name;
+    chip.appendChild(name);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.dataset.removeBlacklist = String(tag.id);
+    remove.setAttribute("aria-label", "Remove " + tag.name + " from the blacklist");
+    remove.textContent = "\u00d7";
+    chip.appendChild(remove);
+
+    els.blacklistChips.appendChild(chip);
+  }
+}
+
+function renderBlacklistResults() {
+  const search = state.blacklistSearch;
+  els.blacklistResults.textContent = "";
+
+  for (const item of search.results) {
+    const blocked = blacklistedTags().some((tag) => tag.id === item.id);
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tag-result";
+    button.dataset.blacklistId = String(item.id);
+    button.setAttribute("aria-pressed", blocked ? "true" : "false");
+
+    const name = document.createElement("span");
+    name.className = "tag-result-name";
+    name.textContent = item.name;
+
+    const meta = document.createElement("span");
+    meta.className = "tag-result-meta";
+    meta.textContent = (blocked ? "Hidden \u00b7 " : "") + countLabel(item.count);
+
+    button.append(name, meta);
+    button.addEventListener("click", () => toggleBlacklistTag(item));
+    li.appendChild(button);
+    els.blacklistResults.appendChild(li);
+  }
+}
+
+async function saveBlacklist(next) {
+  state.settings = await api.updateSettings({ blacklistedTags: next });
+  renderBlacklistChips();
+  renderBlacklistResults();
+
+  if (state.view === "library" || state.library.loaded) loadLibrary({ reset: true });
+  if (state.home.loaded || state.home.loading) {
+    state.home.loaded = false;
+    if (state.view === "home") {
+      state.home.loading = false;
+      state.home.ticket += 1;
+      loadHome();
+    }
+  }
+}
+
+async function toggleBlacklistTag(item) {
+  const tags = blacklistedTags();
+  const exists = tags.some((tag) => tag.id === item.id);
+  let next;
+
+  if (exists) {
+    next = tags.filter((tag) => tag.id !== item.id);
+  } else {
+    if (tags.length >= 100) {
+      els.blacklistStatus.textContent = "You can blacklist up to 100 tags.";
+      return;
+    }
+    next = tags.concat([{ id: item.id, name: item.name }]);
+
+    const index = state.library.tags.findIndex((tag) => tag.id === item.id);
+    if (index >= 0) {
+      state.library.tags.splice(index, 1);
+      syncFilterControls();
+      renderTagResults();
+    }
+  }
+
+  clearBlacklistError();
+  try {
+    await saveBlacklist(next);
+  } catch (error) {
+    showBlacklistError(error && error.message ? error.message : "Could not save the blacklist.");
+    return;
+  }
+
+  const target = els.blacklistResults.querySelector(
+    '[data-blacklist-id="' + item.id + '"]'
+  );
+  if (target) target.focus();
+}
+
+async function loadBlacklistResults(query) {
+  const search = state.blacklistSearch;
+  const ticket = ++search.ticket;
+  search.query = query;
+  search.loading = true;
+
+  clearBlacklistError();
+  els.blacklistRetry.hidden = true;
+
+  if (!query) {
+    search.loading = false;
+    search.results = [];
+    els.blacklistResults.textContent = "";
+    els.blacklistStatus.textContent = "";
+    els.blacklistResults.setAttribute("aria-busy", "false");
+    return;
+  }
+
+  els.blacklistStatus.textContent = "Searching tags\u2026";
+  els.blacklistResults.setAttribute("aria-busy", "true");
+
+  try {
+    const items = await api.searchTags(query);
+    if (ticket !== search.ticket) return;
+    search.results = items;
+    renderBlacklistResults();
+
+    if (!items.length) {
+      els.blacklistStatus.textContent = "No tags match that name.";
+    } else {
+      els.blacklistStatus.textContent =
+        items.length + (items.length === 1 ? " matching tag" : " matching tags");
+    }
+  } catch (error) {
+    if (ticket !== search.ticket) return;
+    search.results = [];
+    els.blacklistResults.textContent = "";
+    els.blacklistStatus.textContent = "";
+    showBlacklistError(error && error.message ? error.message : "Could not load tags.");
+    els.blacklistRetry.hidden = false;
+  } finally {
+    if (ticket === search.ticket) {
+      search.loading = false;
+      els.blacklistResults.setAttribute("aria-busy", "false");
     }
   }
 }
@@ -1214,6 +1412,8 @@ async function loadSettings() {
   state.settings = await api.getSettings();
   els.downloadDir.value = state.settings.downloadDir || "";
   renderPriority();
+  renderBlacklistChips();
+  renderBlacklistResults();
 }
 
 async function openSettings() {
@@ -1404,6 +1604,58 @@ els.tagSearchInput.addEventListener("keydown", (event) => {
 
   const first = state.tagsSearch.results[0];
   if (first) toggleLibraryTag(first);
+});
+
+els.blacklistChips.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-remove-blacklist]");
+  if (!button) return;
+  const id = Number(button.dataset.removeBlacklist);
+  const next = blacklistedTags().filter((tag) => tag.id !== id);
+  try {
+    await saveBlacklist(next);
+    els.blacklistInput.focus();
+  } catch (error) {
+    showBlacklistError(error && error.message ? error.message : "Could not save the blacklist.");
+  }
+});
+
+els.blacklistResults.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-blacklist-id]");
+  if (!button) return;
+  const item = state.blacklistSearch.results.find(
+    (entry) => entry.id === Number(button.dataset.blacklistId)
+  );
+  if (item) toggleBlacklistTag(item);
+});
+
+els.blacklistRetry.addEventListener("click", () =>
+  loadBlacklistResults(els.blacklistInput.value.trim())
+);
+
+let blacklistTimer = 0;
+els.blacklistInput.addEventListener("input", () => {
+  clearTimeout(blacklistTimer);
+  const query = els.blacklistInput.value.trim();
+  blacklistTimer = setTimeout(() => loadBlacklistResults(query), 250);
+});
+
+els.blacklistInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  const query = els.blacklistInput.value.trim();
+
+  if (!els.blacklistError.hidden) {
+    loadBlacklistResults(query);
+    return;
+  }
+  if (state.blacklistSearch.loading || query !== state.blacklistSearch.query) {
+    clearTimeout(blacklistTimer);
+    loadBlacklistResults(query);
+    return;
+  }
+
+  const first = state.blacklistSearch.results[0];
+  if (first) toggleBlacklistTag(first);
 });
 
 els.filtersOpen.addEventListener("click", () => {

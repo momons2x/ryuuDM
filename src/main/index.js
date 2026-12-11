@@ -13,6 +13,27 @@ function persist(jobs) {
   store.saveJobs(jobs);
 }
 
+function excludeTagIds() {
+  const list = store.getSettings().blacklistedTags;
+  if (!Array.isArray(list)) return [];
+  return list.map((tag) => Number(tag && tag.id)).filter((id) => Number.isInteger(id) && id > 0);
+}
+
+function cleanBlacklistedTags(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const entry of value) {
+    const id = Number(entry && entry.id);
+    const name = String((entry && entry.name) || "").trim().slice(0, 120);
+    if (!Number.isInteger(id) || id <= 0 || !name || seen.has(id)) continue;
+    seen.add(id);
+    result.push({ id, name });
+    if (result.length >= 100) break;
+  }
+  return result;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1080,
@@ -60,6 +81,9 @@ function registerIpc() {
     if (patch && Array.isArray(patch.hostPriority)) {
       allowed.hostPriority = patch.hostPriority.filter((entry) => typeof entry === "string");
     }
+    if (patch && Array.isArray(patch.blacklistedTags)) {
+      allowed.blacklistedTags = cleanBlacklistedTags(patch.blacklistedTags);
+    }
     return store.updateSettings(allowed);
   });
 
@@ -75,7 +99,7 @@ function registerIpc() {
 
   ipcMain.handle("jobs:get", () => downloader.snapshot());
 
-  ipcMain.handle("discover:home", () => homeSections());
+  ipcMain.handle("discover:home", () => homeSections(excludeTagIds()));
 
   ipcMain.handle("discover:tags", (_event, query) =>
     searchTags(typeof query === "string" ? query : "")
@@ -91,6 +115,7 @@ function registerIpc() {
       tags: Array.isArray(safe.tags) ? safe.tags : [],
       tagMatch: typeof safe.tagMatch === "string" ? safe.tagMatch : "all",
       minViews: Number(safe.minViews) || 0,
+      excludeTags: excludeTagIds(),
     });
   });
 

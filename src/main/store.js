@@ -8,6 +8,7 @@ class Store {
     this.jobsPath = path.join(userDataDir, "jobs.json");
     this.settings = this.read(this.settingsPath, {
       downloadDir: path.join(downloadsDir, "RyuuDM"),
+      blacklistedTags: [],
       hostPriority: [
         "PixelDrain",
         "Mediafire",

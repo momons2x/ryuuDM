@@ -236,6 +236,41 @@
                   ></div>
                 </fieldset>
 
+                <fieldset class="filter-section">
+                  <legend>Blacklisted tags</legend>
+                  <p class="filter-help">Games with these tags are hidden from results and the home page.</p>
+
+                  <div class="tag-search-field">
+                    <label class="filter-label" for="blacklist-input">Find a tag to hide</label>
+                    <div class="tag-search-wrap">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="6.5"></circle>
+                        <path d="m16 16 4 4"></path>
+                      </svg>
+                      <input
+                        id="blacklist-input"
+                        type="search"
+                        maxlength="60"
+                        autocomplete="off"
+                        placeholder="Find a tag to hide"
+                      />
+                    </div>
+                  </div>
+
+                  <p class="filter-status" id="blacklist-status" role="status" aria-live="polite"></p>
+                  <p class="filter-error" id="blacklist-error" role="alert" hidden></p>
+                  <button type="button" class="filter-link" id="blacklist-retry" hidden>Try again</button>
+
+                  <div
+                    class="tag-chips"
+                    id="blacklist-chips"
+                    role="group"
+                    aria-label="Blacklisted tags"
+                  ></div>
+
+                  <ul class="tag-results" id="blacklist-results" aria-label="Tag results"></ul>
+                </fieldset>
+
                 <div class="filter-section filter-section-views">
                   <label class="filter-label" for="views-filter">Total views</label>
                   <select id="views-filter">
