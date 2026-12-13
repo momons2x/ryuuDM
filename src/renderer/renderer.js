@@ -4,15 +4,18 @@ const state = {
   jobs: [],
   settings: null,
   view: "home",
+  netNoticeDismissed: false,
   home: {
     loaded: false,
     loading: false,
+    failed: false,
     data: null,
     ticket: 0,
   },
   library: {
     loaded: false,
     loading: false,
+    failed: false,
     items: [],
     byUrl: new Map(),
     query: "",
@@ -54,10 +57,17 @@ const els = {
   queueSummary: document.getElementById("queue-summary"),
   footerStatus: document.getElementById("footer-status"),
   footerVersion: document.getElementById("footer-version"),
+  netBanner: document.getElementById("net-banner"),
+  netBannerClose: document.getElementById("net-banner-close"),
   template: document.getElementById("job-template"),
   settingsDialog: document.getElementById("settings-dialog"),
   openSettings: document.getElementById("open-settings"),
   settingsClose: document.getElementById("settings-close"),
+  openLogs: document.getElementById("open-logs"),
+  welcomeDialog: document.getElementById("welcome-dialog"),
+  welcomeDir: document.getElementById("welcome-dir"),
+  welcomeChoose: document.getElementById("welcome-choose"),
+  welcomeStart: document.getElementById("welcome-start"),
   downloadDir: document.getElementById("download-dir"),
   chooseDir: document.getElementById("choose-dir"),
   priorityList: document.getElementById("priority-list"),
@@ -215,10 +225,26 @@ function shortenLink(link) {
   }
 }
 
-function isRyuugamesLink(value) {
+const DIRECT_LINK_HOSTS = [
+  "mega.nz",
+  "mediafire.com",
+  "pixeldrain.com",
+  "buzzheavier.com",
+  "vikingfile.com",
+  "vik1ngf1le.online",
+  "datanodes.to",
+  "cloud.ryuugames.com",
+];
+
+function isSupportedLink(value) {
   try {
-    const host = new URL(value).hostname.toLowerCase();
-    return host === "ryuugames.com" || host.endsWith(".ryuugames.com");
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "ryuugames.com" || host.endsWith(".ryuugames.com")) return true;
+    return DIRECT_LINK_HOSTS.some(
+      (entry) => host === entry || host.endsWith("." + entry)
+    );
   } catch {
     return false;
   }
@@ -705,6 +731,7 @@ async function loadLibrary({ reset = false, append = false, page } = {}) {
 
   library.lastRequest = { ...options, append };
   library.loading = true;
+  library.failed = false;
   setLibraryBusy(true);
   clearGameError();
   els.gameRetry.hidden = true;
@@ -727,6 +754,7 @@ async function loadLibrary({ reset = false, append = false, page } = {}) {
     if (ticket !== library.ticket) return;
 
     library.loaded = true;
+    library.failed = false;
     library.query = result.query;
     library.sort = result.sort;
     library.page = result.page;
@@ -737,6 +765,7 @@ async function loadLibrary({ reset = false, append = false, page } = {}) {
     library.tagMatch = result.tagMatch;
     library.minViews = result.minViews;
 
+    hideNetNotice();
     renderGameItems(result.items, append);
 
     const total = library.total || 0;
@@ -765,7 +794,14 @@ async function loadLibrary({ reset = false, append = false, page } = {}) {
     }
   } catch (error) {
     if (ticket !== library.ticket) return;
-    showGameError(error && error.message ? error.message : "Could not load the library.");
+    library.failed = true;
+    showNetNotice();
+    const message = error && error.message ? error.message : "";
+    showGameError(
+      isNetworkError(message)
+        ? "Couldn't load the library. Check your connection and try again."
+        : message || "Could not load the library."
+    );
     els.gameRetry.hidden = false;
     els.gameMore.hidden = true;
     els.gameEmpty.hidden = true;
@@ -781,6 +817,25 @@ async function loadLibrary({ reset = false, append = false, page } = {}) {
 function clearHomeError() {
   els.homeError.hidden = true;
   els.homeError.textContent = "";
+}
+
+function isNetworkError(message) {
+  return /curl|schannel|ssl|tls|certificate|enotfound|econn|etimedout|ehostunreach|network|getaddrinfo|timed out|failed to fetch|net::/i.test(
+    String(message || "")
+  );
+}
+
+function showNetNotice() {
+  if (state.netNoticeDismissed || els.welcomeDialog.open) return;
+  els.netBanner.hidden = false;
+}
+
+function hideNetNotice() {
+  els.netBanner.hidden = true;
+}
+
+function refreshNetNotice() {
+  if (state.home.failed || state.library.failed) showNetNotice();
 }
 
 function showHomeError(message) {
@@ -977,6 +1032,7 @@ async function loadHome() {
   if (home.loading) return;
   const ticket = ++home.ticket;
   home.loading = true;
+  home.failed = false;
 
   clearHomeError();
   els.homeRetryWrap.hidden = true;
@@ -988,17 +1044,24 @@ async function loadHome() {
     if (ticket !== home.ticket) return;
     home.data = data;
     home.loaded = true;
+    home.failed = false;
     els.homeStatus.textContent = "";
+    hideNetNotice();
     renderHome(data);
   } catch (error) {
     if (ticket !== home.ticket) return;
     home.loaded = false;
+    home.failed = true;
     els.homeSections.hidden = true;
     els.homeTags.hidden = true;
     els.homeEmpty.hidden = true;
     els.homeStatus.textContent = "";
+    showNetNotice();
+    const message = error && error.message ? error.message : "";
     showHomeError(
-      error && error.message ? error.message : "Could not load recommendations."
+      isNetworkError(message)
+        ? "Couldn't load recommendations. Check your connection and try again."
+        : message || "Could not load recommendations."
     );
     els.homeRetryWrap.hidden = false;
   } finally {
@@ -1341,11 +1404,12 @@ async function addLinks(text) {
     return;
   }
 
-  const invalid = links.filter((link) => !isRyuugamesLink(link));
+  const invalid = links.filter((link) => !isSupportedLink(link));
   if (invalid.length) {
     els.addError.hidden = false;
     els.addError.textContent =
-      "Only ryuugames.com links work here. Remove: " + invalid.slice(0, 2).join(", ");
+      "Only Ryuugames pages and supported mirror links work here. Remove: " +
+      invalid.slice(0, 2).join(", ");
     return;
   }
 
@@ -1421,6 +1485,24 @@ async function openSettings() {
   els.settingsDialog.showModal();
 }
 
+async function openWelcome() {
+  els.welcomeDir.value = (state.settings && state.settings.downloadDir) || "";
+  hideNetNotice();
+  els.welcomeDialog.showModal();
+}
+
+async function markWelcomeSeen() {
+  if (!state.settings || state.settings.hasSeenWelcome) return;
+  try {
+    state.settings = await api.updateSettings({ hasSeenWelcome: true });
+  } catch (error) {
+    els.footerStatus.textContent = cleanErrorMessage(
+      error && error.message,
+      "Could not save settings."
+    );
+  }
+}
+
 els.addForm.addEventListener("submit", (event) => {
   event.preventDefault();
   addLinks(els.links.value);
@@ -1452,12 +1534,41 @@ els.jobList.addEventListener("click", async (event) => {
 
 els.openSettings.addEventListener("click", openSettings);
 els.settingsClose.addEventListener("click", () => els.settingsDialog.close());
+els.openLogs.addEventListener("click", () => api.openLogs());
+
+els.netBannerClose.addEventListener("click", () => {
+  state.netNoticeDismissed = true;
+  hideNetNotice();
+});
+
+els.welcomeDialog.addEventListener("close", () => {
+  markWelcomeSeen();
+  refreshNetNotice();
+});
+
+els.welcomeDialog.addEventListener("click", (event) => {
+  if (event.target === els.welcomeDialog) els.welcomeDialog.close();
+});
+
+els.welcomeChoose.addEventListener("click", async () => {
+  const dir = await api.chooseDir();
+  if (!dir) return;
+  state.settings = await api.getSettings();
+  els.welcomeDir.value = dir;
+  els.downloadDir.value = dir;
+});
+
+els.welcomeStart.addEventListener("click", async () => {
+  await markWelcomeSeen();
+  els.welcomeDialog.close();
+});
 
 els.chooseDir.addEventListener("click", async () => {
   const dir = await api.chooseDir();
   if (dir) {
     state.settings = await api.getSettings();
     els.downloadDir.value = dir;
+    els.welcomeDir.value = dir;
   }
 });
 
@@ -1759,6 +1870,7 @@ setView("home", { focus: false });
 (async function init() {
   els.footerVersion.textContent = "v" + (await api.getVersion());
   await loadSettings();
+  if (!state.settings.hasSeenWelcome) openWelcome();
   state.jobs = await api.getJobs();
   renderJobs();
   syncAddButtons();

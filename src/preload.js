@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("ryuudm", {
   openFolder: (id) => ipcRenderer.invoke("job:open-folder", id),
   openUrl: (id) => ipcRenderer.invoke("job:open-url", id),
   openDownloads: () => ipcRenderer.invoke("shell:open-downloads"),
+  openLogs: () => ipcRenderer.invoke("shell:open-logs"),
   browseLibrary: (options) => ipcRenderer.invoke("discover:browse", options),
   homeSections: () => ipcRenderer.invoke("discover:home"),
   searchTags: (query) => ipcRenderer.invoke("discover:tags", query),

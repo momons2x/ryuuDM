@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const log = require("./log");
+
 class Store {
   constructor(userDataDir, downloadsDir) {
     this.dir = userDataDir;
@@ -9,6 +11,7 @@ class Store {
     this.settings = this.read(this.settingsPath, {
       downloadDir: path.join(downloadsDir, "RyuuDM"),
       blacklistedTags: [],
+      hasSeenWelcome: false,
       hostPriority: [
         "PixelDrain",
         "Mediafire",
@@ -20,6 +23,7 @@ class Store {
       ],
     });
     this._jobsTimer = null;
+    this._pendingJobs = null;
   }
 
   read(file, fallback) {
@@ -27,17 +31,26 @@ class Store {
       const raw = fs.readFileSync(file, "utf8");
       const parsed = JSON.parse(raw);
       return { ...fallback, ...parsed };
-    } catch {
+    } catch (error) {
+      if (error.code !== "ENOENT") log.error("Could not read " + file, error);
       return fallback;
     }
   }
 
   write(file, data) {
+    const tmp = file + ".tmp";
     try {
-      fs.mkdirSync(this.dir, { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(data, null, 2), "utf8");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const payload = JSON.stringify(data, null, 2);
+      fs.writeFileSync(tmp, payload, "utf8");
+      try {
+        fs.renameSync(tmp, file);
+      } catch {
+        fs.writeFileSync(file, payload, "utf8");
+        fs.rmSync(tmp, { force: true });
+      }
     } catch (error) {
-      console.error("Could not write " + file, error);
+      log.error("Could not write " + file, error);
     }
   }
 
@@ -56,16 +69,27 @@ class Store {
       const raw = fs.readFileSync(this.jobsPath, "utf8");
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
-    } catch {
+    } catch (error) {
+      if (error.code !== "ENOENT") log.error("Could not read " + this.jobsPath, error);
       return [];
     }
   }
 
   saveJobs(jobs) {
+    this._pendingJobs = jobs;
     if (this._jobsTimer) clearTimeout(this._jobsTimer);
-    this._jobsTimer = setTimeout(() => {
-      this.write(this.jobsPath, jobs.map(this.toStoredJob));
-    }, 250);
+    this._jobsTimer = setTimeout(() => this.flushJobs(), 250);
+  }
+
+  flushJobs() {
+    if (this._jobsTimer) {
+      clearTimeout(this._jobsTimer);
+      this._jobsTimer = null;
+    }
+    if (!this._pendingJobs) return;
+    const jobs = this._pendingJobs;
+    this._pendingJobs = null;
+    this.write(this.jobsPath, jobs.map(this.toStoredJob));
   }
 
   toStoredJob(job) {

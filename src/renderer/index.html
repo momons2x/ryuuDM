@@ -5,15 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; img-src 'self' data: https://www.ryuugames.com;"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://www.ryuugames.com;"
     />
     <title>RyuuDM</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700;800&family=Roboto:wght@400;500;700&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -49,6 +43,28 @@
       </header>
 
       <main class="app-main">
+        <div class="net-banner" id="net-banner" role="status" aria-live="polite" hidden>
+          <p class="net-banner-text">
+            Couldn't load the catalog. Check your connection. Your network may be
+            blocking the site; RyuuDM does not bypass network restrictions.
+          </p>
+          <a
+            class="net-banner-link"
+            href="https://github.com/momons2x/ryuuDM#troubleshooting"
+            target="_blank"
+            rel="noreferrer noopener"
+            >Troubleshooting</a
+          >
+          <button
+            type="button"
+            class="net-banner-close"
+            id="net-banner-close"
+            aria-label="Dismiss connection notice"
+          >
+            Dismiss
+          </button>
+        </div>
+
         <div class="view" id="view-home">
           <div
             class="browse-strip"
@@ -87,9 +103,9 @@
 
         <div class="view" id="view-queue" hidden>
           <section class="add-panel" aria-labelledby="add-heading">
-            <h2 class="section-title" id="add-heading">Add games</h2>
+            <h2 class="section-title" id="add-heading">Add a download</h2>
             <form id="add-form">
-              <label class="field-label" for="links">Game links</label>
+              <label class="field-label" for="links">Game or file links</label>
               <textarea
                 id="links"
                 name="links"
@@ -99,8 +115,8 @@
               ></textarea>
               <div class="add-row">
                 <p class="helper">
-                  Paste one link per line to queue a batch. Each link becomes its own
-                  download.
+                  Paste one link per line. Ryuugames game pages and direct mirror links both
+                  work. Each link becomes its own download.
                 </p>
                 <button type="submit" class="btn btn-primary" id="add-button">
                   Add to queue
@@ -119,8 +135,9 @@
             <div class="queue-empty" id="queue-empty">
               <p class="empty-title">No downloads yet</p>
               <p class="empty-body">
-                Paste a game link above. RyuuDM reads the page, resolves every mirror,
-                and downloads from the first host that still has the file.
+                Paste a game page or a direct mirror link above. For game pages, RyuuDM
+                ranks the mirrors and downloads from the first host that still has the
+                file.
               </p>
             </div>
 
@@ -385,6 +402,17 @@
         </div>
 
         <div class="settings-group">
+          <h3 class="group-title">Troubleshooting</h3>
+          <p class="helper">
+            Logs and queue data stay on this computer. Open the log folder when you need
+            to see why a download stopped.
+          </p>
+          <div class="settings-actions">
+            <button type="button" class="btn btn-secondary" id="open-logs">Open logs</button>
+          </div>
+        </div>
+
+        <div class="settings-group">
           <h3 class="group-title">Host priority</h3>
           <p class="helper">
             RyuuDM tries mirrors from top to bottom and skips any that are dead.
@@ -392,6 +420,37 @@
           <ol class="priority-list" id="priority-list" aria-label="Host priority order"></ol>
         </div>
       </form>
+    </dialog>
+
+    <dialog class="welcome-dialog" id="welcome-dialog" aria-labelledby="welcome-title">
+      <div class="welcome-body">
+        <div class="welcome-head">
+          <span class="overline">First run</span>
+          <h2 class="section-title" id="welcome-title">Welcome to RyuuDM</h2>
+        </div>
+        <p class="helper">
+          Choose where downloads go. RyuuDM reads the Ryuugames catalog and works through
+          its mirrors. The files come from the hosts the library links to.
+        </p>
+        <div class="settings-group">
+          <label class="field-label" for="welcome-dir">Download folder</label>
+          <div class="dir-row">
+            <input id="welcome-dir" type="text" readonly />
+            <button type="button" class="btn btn-secondary" id="welcome-choose">
+              Choose folder
+            </button>
+          </div>
+        </div>
+        <p class="helper">
+          If the catalog does not load, your network may be blocking the site. RyuuDM
+          does not bypass network restrictions. The README explains what to check.
+        </p>
+        <div class="welcome-actions">
+          <button type="button" class="btn btn-primary" id="welcome-start">
+            Start browsing
+          </button>
+        </div>
+      </div>
     </dialog>
 
     <template id="job-template">

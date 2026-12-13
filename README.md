@@ -8,16 +8,22 @@ The library is a maze of covers, tags, and pages that hide their files behind a 
 
 - **Home.** A featured mosaic, New English releases, Latest updates, and a row of popular tags. Open a cover for the game page, or add a release straight from the list.
 - **Library.** Search by title or code. Narrow by Japanese, English, or machine translation. Stack tags with Match all or Match any, set a minimum view count, sort, and page through the results. Blacklist tags you never want to see, and those games stay out of the library and home page.
-- **Queue.** Add a game from the library or paste a supported game page. RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Paused transfers keep their place and resume later.
-- **Settings.** Choose the download folder, reorder the mirror hosts, and manage your blacklisted tags.
+- **Queue.** Add a game from the library, paste a game page, or paste a direct mirror link. For game pages, RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Paused transfers keep their place and resume later.
+- **Settings.** Choose the download folder, reorder the mirror hosts, manage your blacklisted tags, and open the log folder.
 
-## Run it
+## Download
+
+Windows 10 or 11, 64-bit. The app needs an internet connection and the system `curl`, which ships with Windows.
+
+### Installer
+
+Download `RyuuDM-Setup-0.3.0.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
 
 ### Portable
 
-Download the latest Windows release from [Releases](https://github.com/momons2x/ryuuDM/releases/latest), extract the zip, and run `RyuuDM.exe`.
+Download `RyuuDM-0.3.0-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
 
-Windows 10 or 11, 64-bit. The app needs an internet connection and the system `curl`. Queue and settings live in `%APPDATA%\ryuudm`.
+The builds are not code-signed, so Windows SmartScreen may show a warning. Use "More info" then "Run anyway" if you downloaded the file from this repository and trust it.
 
 ### From source
 
@@ -28,9 +34,25 @@ npm start
 
 Node.js and npm are required.
 
-## A note on the library
+## Import links
 
-RyuuDM is a front end. The catalog, covers, game pages, and mirror files belong to the library it reads. Keep the library reachable; when it is not, the app says so and offers a retry.
+Paste one link per line in the add box. RyuuDM accepts Ryuugames game pages and direct links from supported mirror hosts, including mega.nz, mediafire.com, pixeldrain.com, buzzheavier.com, vikingfile.com, and datanodes.to. Each link becomes its own download.
+
+## Troubleshooting
+
+If the catalog does not load, check your connection first. Some networks block the library site. RyuuDM does not bypass network restrictions, so on a blocked connection it cannot reach the catalog. Try a network you control or a different connection.
+
+Logs live in `%APPDATA%\ryuudm\logs\app.log`. Open the folder from Settings, then Open logs. The queue and settings are in `%APPDATA%\ryuudm`; writes are atomic, so a crash should not leave a half-written file.
+
+If a mirror is dead, the queue skips it and tries the next host in your priority list. If every mirror fails, re-add the game later or open the game page and choose another host.
+
+## Privacy
+
+RyuuDM has no accounts and no telemetry. It requests the library site and the mirror hosts you download from. Queue, settings, and logs stay on your computer.
+
+## About the library
+
+RyuuDM is an unofficial front end. The catalog, covers, game pages, and mirror files belong to the library and the hosts it links to. It is not affiliated with the library. Respect the library's terms and the law where you live.
 
 ## License
 

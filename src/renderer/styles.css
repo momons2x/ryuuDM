@@ -24,9 +24,9 @@
   --success: #1f6b49;
   --radius: 10px;
   --radius-sm: 7px;
-  --font-ui: "Open Sans", "Segoe UI", "Noto Sans", system-ui, sans-serif;
-  --font-title: "Roboto", "Open Sans", "Segoe UI", sans-serif;
-  --font-display: "Bahnschrift SemiCondensed", "Open Sans", "Segoe UI", sans-serif;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", sans-serif;
+  --font-title: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bahnschrift SemiCondensed", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
 }
 
 * {
@@ -318,6 +318,50 @@ button:disabled {
   margin: 0 auto;
   scrollbar-color: var(--border-strong) transparent;
   scrollbar-width: thin;
+}
+
+.net-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--plum-border);
+  border-radius: var(--radius-sm);
+  background: var(--plum);
+  color: var(--plum-text);
+  font-size: 13px;
+}
+
+.net-banner-text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.net-banner-link {
+  color: var(--plum-text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.net-banner-link:hover {
+  text-decoration-thickness: 2px;
+}
+
+.net-banner-close {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--plum-muted);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--plum-text);
+  font-weight: 600;
+}
+
+.net-banner-close:hover {
+  background: var(--plum-2);
 }
 
 .view {
@@ -1709,7 +1753,8 @@ input[type="text"]:focus {
 
 /* Settings */
 
-.settings-dialog {
+.settings-dialog,
+.welcome-dialog {
   width: min(560px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
   padding: 0;
@@ -1719,7 +1764,8 @@ input[type="text"]:focus {
   color: var(--text);
 }
 
-.settings-dialog::backdrop {
+.settings-dialog::backdrop,
+.welcome-dialog::backdrop {
   background: rgba(33, 20, 48, 0.42);
 }
 
@@ -1743,6 +1789,32 @@ input[type="text"]:focus {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.welcome-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-height: calc(100vh - 48px);
+  padding: 22px;
+  overflow-y: auto;
+}
+
+.welcome-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.welcome-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .group-title {
@@ -2096,7 +2168,8 @@ input[type="text"]:focus {
     min-height: 44px;
   }
 
-  .settings-dialog {
+  .settings-dialog,
+  .welcome-dialog {
     width: calc(100vw - 24px);
     max-height: calc(100vh - 24px);
   }
@@ -2104,6 +2177,20 @@ input[type="text"]:focus {
   .settings-body {
     max-height: calc(100vh - 26px);
     padding: 16px;
+  }
+
+  .welcome-body {
+    max-height: calc(100vh - 26px);
+    padding: 16px;
+  }
+
+  .welcome-actions .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .net-banner-close {
+    min-height: 44px;
   }
 
   .dir-row {

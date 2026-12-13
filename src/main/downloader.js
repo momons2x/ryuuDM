@@ -9,6 +9,9 @@ const { File } = require("megajs");
 const { resolveGame } = require("./ryuugames");
 const { resolveHost, hostLabel } = require("./hosts");
 const { USER_AGENT } = require("./curl");
+const log = require("./log");
+
+const GAME_HOST = /(^|\.)ryuugames\.com$/i;
 
 const DIRECT_HOSTS = [
   "mediafire.com",
@@ -19,6 +22,47 @@ const DIRECT_HOSTS = [
   "datanodes.to",
   "cloud.ryuugames.com",
 ];
+
+const IMPORT_HOSTS = ["mega.nz", ...DIRECT_HOSTS];
+
+function bareHost(value) {
+  return String(value || "").replace(/^www\./i, "").toLowerCase();
+}
+
+function isDirectHost(host) {
+  const name = bareHost(host);
+  return IMPORT_HOSTS.some((entry) => name === entry || name.endsWith("." + entry));
+}
+
+function isDirectLink(input) {
+  try {
+    const parsed = new URL(String(input || "").trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    return isDirectHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isSupportedLink(input) {
+  try {
+    const parsed = new URL(String(input || "").trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return GAME_HOST.test(host) || isDirectHost(host);
+  } catch {
+    return false;
+  }
+}
+
+function hostFromUrl(url) {
+  try {
+    return bareHost(new URL(url).hostname);
+  } catch {
+    return "";
+  }
+}
+
 
 function sanitizeName(name) {
   return (
@@ -241,6 +285,7 @@ class Downloader extends EventEmitter {
       this.process(job)
         .catch((error) => {
           if (job._removed) return;
+          log.error("Job " + job.id + " failed", error);
           this.update(job, {
             status: "failed",
             speed: 0,
@@ -284,6 +329,11 @@ class Downloader extends EventEmitter {
     }
 
     this.update(job, { status: "resolving", error: null, speed: 0 });
+
+    if (isDirectLink(job.input)) {
+      await this.processDirect(job);
+      return;
+    }
 
     const game = await resolveGame(job.input);
     if (job._removed) return;
@@ -357,6 +407,63 @@ class Downloader extends EventEmitter {
           ? "Every mirror failed. " + errors.join(" | ")
           : "No usable mirrors were found.",
     });
+  }
+
+  async processDirect(job) {
+    this.update(job, { status: "resolving", error: null, speed: 0 });
+
+    let descriptor;
+    try {
+      descriptor = await resolveHost(job.input);
+    } catch (error) {
+      if (job._removed) return;
+      if (job._pauseRequested) {
+        this.update(job, { status: "paused" });
+        return;
+      }
+      log.warn("Direct link failed: " + job.id, error);
+      this.update(job, {
+        status: "failed",
+        speed: 0,
+        error: error.message || "Could not resolve the link",
+      });
+      return;
+    }
+
+    if (job._removed) return;
+    if (job._pauseRequested) {
+      this.update(job, { status: "paused" });
+      return;
+    }
+
+    const host = hostLabel(hostFromUrl(job.input));
+    const title = descriptor.filename || nameFromUrl(job.input) || host;
+    job.descriptor = descriptor;
+    this.update(job, { title, host, status: "downloading", error: null, speed: 0 });
+
+    try {
+      await this.download(job, descriptor);
+      if (job._removed) return;
+      if (job._pauseRequested) {
+        this.update(job, { status: "paused" });
+        return;
+      }
+      job.descriptor = null;
+      this.update(job, { status: "completed", progress: 100, speed: 0, error: null });
+    } catch (error) {
+      if (job._removed) return;
+      if (job._pauseRequested) {
+        this.update(job, { status: "paused" });
+        return;
+      }
+      job.descriptor = null;
+      log.warn("Direct download failed: " + job.id, error);
+      this.update(job, {
+        status: "failed",
+        speed: 0,
+        error: error.message || "Download failed",
+      });
+    }
   }
 
   async ensureDir() {
@@ -601,4 +708,4 @@ class Downloader extends EventEmitter {
   }
 }
 
-module.exports = { Downloader, DIRECT_HOSTS };
+module.exports = { Downloader, DIRECT_HOSTS, isSupportedLink, isDirectLink };

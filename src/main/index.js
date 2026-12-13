@@ -2,8 +2,11 @@ const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require("ele
 const path = require("node:path");
 
 const { Store } = require("./store");
-const { Downloader } = require("./downloader");
+const { Downloader, isSupportedLink } = require("./downloader");
 const { browse, homeSections, searchTags } = require("./discover");
+const log = require("./log");
+
+const APP_ID = "com.momons2x.ryuudm";
 
 let mainWindow = null;
 let store = null;
@@ -53,8 +56,12 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
 
-  mainWindow.webContents.on("did-fail-load", (_event, code, description) => {
-    console.error("[renderer] failed to load: " + code + " " + description);
+  mainWindow.webContents.on("did-fail-load", (_event, code, description, url) => {
+    log.error("Renderer failed to load: " + code + " " + description + " " + url);
+  });
+
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    log.error("Renderer process gone: " + details.reason);
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -67,6 +74,10 @@ function createWindow() {
       event.preventDefault();
       if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     }
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 }
 
@@ -83,6 +94,9 @@ function registerIpc() {
     }
     if (patch && Array.isArray(patch.blacklistedTags)) {
       allowed.blacklistedTags = cleanBlacklistedTags(patch.blacklistedTags);
+    }
+    if (patch && typeof patch.hasSeenWelcome === "boolean") {
+      allowed.hasSeenWelcome = patch.hasSeenWelcome;
     }
     return store.updateSettings(allowed);
   });
@@ -122,6 +136,9 @@ function registerIpc() {
   ipcMain.handle("job:add", (_event, input) => {
     const value = String(input || "").trim();
     if (!value) throw new Error("Paste a link first");
+    if (!isSupportedLink(value)) {
+      throw new Error("Only Ryuugames pages and supported mirror links work here");
+    }
     const job = downloader.createJob(value);
     return { id: job.id };
   });
@@ -150,10 +167,20 @@ function registerIpc() {
   ipcMain.handle("shell:open-downloads", () => {
     shell.openPath(store.getSettings().downloadDir);
   });
+
+  ipcMain.handle("shell:open-logs", () => {
+    const dir = log.getLogDir();
+    if (!dir) return false;
+    shell.openPath(dir);
+    return true;
+  });
 }
 
-app.whenReady().then(() => {
+function start() {
   nativeTheme.themeSource = "light";
+  log.init(app.getPath("userData"));
+  log.info("RyuuDM " + app.getVersion() + " starting on " + process.platform);
+
   store = new Store(app.getPath("userData"), app.getPath("downloads"));
   downloader = new Downloader({ getSettings: () => store.getSettings() });
   downloader.restore(store.loadJobs());
@@ -170,8 +197,41 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+}
+
+if (process.platform === "win32") {
+  app.setAppUserModelId(APP_ID);
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+
+  app.whenReady().then(start);
+}
+
+app.on("before-quit", () => {
+  if (store) store.flushJobs();
 });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+});
+
+process.on("uncaughtExceptionMonitor", (error) => {
+  log.error("Uncaught exception", error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  log.error(
+    "Unhandled rejection",
+    reason instanceof Error ? reason : new Error(String(reason))
+  );
 });
