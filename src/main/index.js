@@ -4,13 +4,24 @@ const path = require("node:path");
 const { Store } = require("./store");
 const { Downloader, isSupportedLink } = require("./downloader");
 const { browse, homeSections, searchTags } = require("./discover");
+const { getGameDetails } = require("./ryuugames");
 const log = require("./log");
 
 const APP_ID = "com.momons2x.ryuudm";
+const LIGHT_BACKGROUND = "#ffffff";
+const DARK_BACKGROUND = "#14101b";
 
 let mainWindow = null;
 let store = null;
 let downloader = null;
+
+function normalizedTheme(value) {
+  return value === "dark" ? "dark" : "light";
+}
+
+function themeBackground(value) {
+  return normalizedTheme(value) === "dark" ? DARK_BACKGROUND : LIGHT_BACKGROUND;
+}
 
 function persist(jobs) {
   store.saveJobs(jobs);
@@ -43,7 +54,7 @@ function createWindow() {
     height: 760,
     minWidth: 320,
     minHeight: 500,
-    backgroundColor: "#ffffff",
+    backgroundColor: themeBackground(store.getSettings().theme),
     title: "RyuuDM",
     autoHideMenuBar: true,
     webPreferences: {
@@ -98,7 +109,18 @@ function registerIpc() {
     if (patch && typeof patch.hasSeenWelcome === "boolean") {
       allowed.hasSeenWelcome = patch.hasSeenWelcome;
     }
-    return store.updateSettings(allowed);
+    if (patch && (patch.theme === "light" || patch.theme === "dark")) {
+      allowed.theme = patch.theme;
+    }
+
+    const settings = store.updateSettings(allowed);
+    if (allowed.theme) {
+      nativeTheme.themeSource = allowed.theme;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setBackgroundColor(themeBackground(allowed.theme));
+      }
+    }
+    return settings;
   });
 
   ipcMain.handle("dialog:choose-dir", async () => {
@@ -114,6 +136,8 @@ function registerIpc() {
   ipcMain.handle("jobs:get", () => downloader.snapshot());
 
   ipcMain.handle("discover:home", () => homeSections(excludeTagIds()));
+
+  ipcMain.handle("game:details", (_event, input) => getGameDetails(input));
 
   ipcMain.handle("discover:tags", (_event, query) =>
     searchTags(typeof query === "string" ? query : "")
@@ -177,11 +201,11 @@ function registerIpc() {
 }
 
 function start() {
-  nativeTheme.themeSource = "light";
   log.init(app.getPath("userData"));
   log.info("RyuuDM " + app.getVersion() + " starting on " + process.platform);
 
   store = new Store(app.getPath("userData"), app.getPath("downloads"));
+  nativeTheme.themeSource = normalizedTheme(store.getSettings().theme);
   downloader = new Downloader({ getSettings: () => store.getSettings() });
   downloader.restore(store.loadJobs());
   downloader.on("update", (jobs) => {

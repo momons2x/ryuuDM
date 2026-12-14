@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("ryuudm", {
   browseLibrary: (options) => ipcRenderer.invoke("discover:browse", options),
   homeSections: () => ipcRenderer.invoke("discover:home"),
   searchTags: (query) => ipcRenderer.invoke("discover:tags", query),
+  getGameDetails: (input) => ipcRenderer.invoke("game:details", input),
 
   onJobs: (callback) => {
     const listener = (_event, jobs) => callback(jobs);

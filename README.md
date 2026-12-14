@@ -6,9 +6,11 @@ The library is a maze of covers, tags, and pages that hide their files behind a 
 
 ## What it does
 
-- **Home.** A featured mosaic, New English releases, Latest updates, and a row of popular tags. Open a cover for the game page, or add a release straight from the list.
+- **Home.** A featured mosaic, New English releases, Latest updates, and a row of popular tags. Open a cover for the game details, or add a release straight from the list.
 - **Library.** Search by title or code. Narrow by Japanese, English, or machine translation. Stack tags with Match all or Match any, set a minimum view count, sort, and page through the results. Blacklist tags you never want to see, and those games stay out of the library and home page.
-- **Queue.** Add a game from the library, paste a game page, or paste a direct mirror link. For game pages, RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Paused transfers keep their place and resume later.
+- **Game details.** Open any cover or result for the cover, languages, dates, tags, description, size, and the mirror hosts listed on the game page. Add to the queue from there; RyuuDM still picks a mirror by your host priority.
+- **Queue.** Add a game from the details view or a card, paste a game page, or paste a direct mirror link. For game pages, RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Paused transfers keep their place and resume later.
+- **Theme.** Switch between light and dark from the header. The choice is saved with your settings.
 - **Settings.** Choose the download folder, reorder the mirror hosts, manage your blacklisted tags, and open the log folder.
 
 ## Download
@@ -17,11 +19,11 @@ Windows 10 or 11, 64-bit. The app needs an internet connection and the system `c
 
 ### Installer
 
-Download `RyuuDM-Setup-0.3.0.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
+Download `RyuuDM-Setup-0.4.0.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
 
 ### Portable
 
-Download `RyuuDM-0.3.0-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
+Download `RyuuDM-0.4.0-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
 
 The builds are not code-signed, so Windows SmartScreen may show a warning. Use "More info" then "Run anyway" if you downloaded the file from this repository and trust it.
 

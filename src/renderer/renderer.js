@@ -4,6 +4,7 @@ const state = {
   jobs: [],
   settings: null,
   view: "home",
+  theme: "light",
   netNoticeDismissed: false,
   home: {
     loaded: false,
@@ -45,9 +46,22 @@ const state = {
     loading: false,
     ticket: 0,
   },
+  game: {
+    item: null,
+    url: "",
+    origin: "home",
+    originEl: null,
+    scrollTop: 0,
+    details: null,
+    loading: false,
+    failed: false,
+    adding: false,
+    ticket: 0,
+  },
 };
 
 const els = {
+  appMain: document.querySelector(".app-main"),
   addForm: document.getElementById("add-form"),
   links: document.getElementById("links"),
   addButton: document.getElementById("add-button"),
@@ -62,6 +76,7 @@ const els = {
   template: document.getElementById("job-template"),
   settingsDialog: document.getElementById("settings-dialog"),
   openSettings: document.getElementById("open-settings"),
+  themeToggle: document.getElementById("theme-toggle"),
   settingsClose: document.getElementById("settings-close"),
   openLogs: document.getElementById("open-logs"),
   welcomeDialog: document.getElementById("welcome-dialog"),
@@ -76,6 +91,27 @@ const els = {
   viewHome: document.getElementById("view-home"),
   viewQueue: document.getElementById("view-queue"),
   viewLibrary: document.getElementById("view-library"),
+  viewGame: document.getElementById("view-game"),
+  gameBack: document.getElementById("game-back"),
+  gameCover: document.getElementById("game-cover"),
+  gameCoverEmpty: document.getElementById("game-cover-empty"),
+  gameDetailTitle: document.getElementById("game-detail-title"),
+  gameDetailMeta: document.getElementById("game-detail-meta"),
+  gameDetailLangs: document.getElementById("game-detail-langs"),
+  gameDetailTagsWrap: document.getElementById("game-detail-tags-wrap"),
+  gameDetailTags: document.getElementById("game-detail-tags"),
+  gameDetailDeveloper: document.getElementById("game-detail-developer"),
+  gameAddButton: document.getElementById("game-add-button"),
+  gameActionStatus: document.getElementById("game-action-status"),
+  gameActionError: document.getElementById("game-action-error"),
+  gameLoadStatus: document.getElementById("game-load-status"),
+  gameLoadError: document.getElementById("game-load-error"),
+  gameLoadErrorText: document.getElementById("game-load-error-text"),
+  gameRetry: document.getElementById("game-retry"),
+  gameDescriptionSection: document.getElementById("game-description-section"),
+  gameDescription: document.getElementById("game-description"),
+  gameMirrorsSection: document.getElementById("game-mirrors-section"),
+  gameMirrorSections: document.getElementById("game-mirror-sections"),
   homeStatus: document.getElementById("home-status"),
   homeError: document.getElementById("home-error"),
   homeRetryWrap: document.getElementById("home-retry-wrap"),
@@ -137,6 +173,8 @@ const gameDateFormatter = new Intl.DateTimeFormat("en-GB", {
 });
 
 const rows = new Map();
+const gameCache = new Map();
+const GAME_CACHE_LIMIT = 30;
 
 const STATUS_LABELS = {
   pending: "Waiting",
@@ -433,7 +471,10 @@ function jobForUrl(url) {
 
 function formatGameDate(iso, fallback) {
   if (iso) {
-    const date = new Date(iso);
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    const date = day
+      ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
+      : new Date(iso);
     if (!Number.isNaN(date.getTime())) return gameDateFormatter.format(date);
   }
   if (fallback) return fallback.replace(/^Updated\s*\u00b7\s*/i, "");
@@ -458,6 +499,406 @@ function cleanErrorMessage(message, fallback) {
     .replace(/^Error:\s*/i, "")
     .trim();
   return text || fallback;
+}
+
+function cachedGameDetails(url) {
+  return gameCache.get(normalizeGameUrl(url)) || null;
+}
+
+function storeGameDetails(url, details) {
+  const key = normalizeGameUrl(url);
+  gameCache.set(key, details);
+  while (gameCache.size > GAME_CACHE_LIMIT) {
+    const oldest = gameCache.keys().next().value;
+    if (oldest === undefined) break;
+    gameCache.delete(oldest);
+  }
+}
+
+function gameDetailMeta(item, details) {
+  const parts = [];
+  if (details && details.size) parts.push(details.size);
+  if (details && details.releasedAt) {
+    const released = formatGameDate(details.releasedAt);
+    if (released) parts.push("Released " + released);
+  }
+  const updated = details && details.modifiedAt
+    ? formatGameDate(details.modifiedAt)
+    : formatGameDate(item.updatedAt, item.updatedLabel);
+  if (updated) parts.push("Updated " + updated);
+  if (item.views > 0) parts.push(formatCount(item.views) + " views");
+  return parts.join(" \u00b7 ");
+}
+
+function renderGameLanguages(item) {
+  els.gameDetailLangs.textContent = "";
+  const languages = Array.isArray(item.languages) ? item.languages : [];
+  for (const language of languages) {
+    const chip = document.createElement("span");
+    chip.className = "game-lang";
+    chip.textContent = language;
+    els.gameDetailLangs.appendChild(chip);
+  }
+  els.gameDetailLangs.hidden = languages.length === 0;
+}
+
+function renderGameTags(details) {
+  const tags = details && Array.isArray(details.tags) ? details.tags : [];
+  els.gameDetailTags.textContent = "";
+  for (const tag of tags) {
+    const li = document.createElement("li");
+    li.className = "game-detail-tag";
+    li.textContent = tag.name;
+    els.gameDetailTags.appendChild(li);
+  }
+  els.gameDetailTagsWrap.hidden = tags.length === 0;
+}
+
+function renderGameDescription(details) {
+  const text = details && details.description ? details.description : "";
+  const blocks = text
+    .split(/\n{2,}/)
+    .map((block) => block.replace(/\n/g, " ").trim())
+    .filter(Boolean);
+
+  els.gameDescription.textContent = "";
+  for (const block of blocks) {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = block;
+    els.gameDescription.appendChild(paragraph);
+  }
+  els.gameDescriptionSection.hidden = blocks.length === 0;
+}
+
+function renderGameMirrors(details) {
+  let sections =
+    details && Array.isArray(details.mirrorSections) ? details.mirrorSections : [];
+  if (
+    !sections.length &&
+    details &&
+    Array.isArray(details.mirrorGroups) &&
+    details.mirrorGroups.length
+  ) {
+    sections = [{ title: "", groups: details.mirrorGroups }];
+  }
+
+  els.gameMirrorSections.textContent = "";
+  let count = 0;
+
+  for (const section of sections) {
+    const groups = Array.isArray(section.groups) ? section.groups : [];
+    if (!groups.length) continue;
+
+    const wrap = document.createElement("div");
+    wrap.className = "mirror-section";
+
+    const title = String(section.title || "").trim();
+    if (title) {
+      const heading = document.createElement("h3");
+      heading.className = "mirror-section-title";
+      heading.textContent = title;
+      wrap.appendChild(heading);
+    }
+
+    const grid = document.createElement("div");
+    grid.className = "mirror-groups";
+
+    for (const group of groups) {
+      const mirrors = Array.isArray(group.mirrors) ? group.mirrors : [];
+      if (!mirrors.length) continue;
+
+      const box = document.createElement("div");
+      box.className = "mirror-group";
+
+      const heading = document.createElement(title ? "h4" : "h3");
+      heading.textContent = group.name;
+      box.appendChild(heading);
+
+      const list = document.createElement("ul");
+      list.className = "mirror-list";
+      for (const mirror of mirrors) {
+        const item = document.createElement("li");
+        const host = document.createElement("span");
+        host.className = "mirror-host";
+        host.textContent = mirror.label;
+        item.appendChild(host);
+        list.appendChild(item);
+      }
+
+      box.appendChild(list);
+      grid.appendChild(box);
+      count += 1;
+    }
+
+    if (grid.children.length) {
+      wrap.appendChild(grid);
+      els.gameMirrorSections.appendChild(wrap);
+    }
+  }
+
+  els.gameMirrorsSection.hidden = count === 0;
+}
+
+function renderGameActions() {
+  const game = state.game;
+  if (!game.item) return;
+
+  const job = jobForUrl(game.url);
+  els.gameAddButton.removeAttribute("aria-busy");
+  els.gameActionStatus.removeAttribute("data-state");
+
+  if (job) {
+    const label = STATUS_LABELS[job.status] || job.status;
+    els.gameAddButton.disabled = false;
+    els.gameAddButton.textContent = "View in queue";
+    els.gameAddButton.dataset.mode = "open";
+    els.gameActionStatus.textContent =
+      job.status === "completed" ? "Downloaded" : "In queue \u00b7 " + label;
+    els.gameActionStatus.dataset.state = job.status;
+    return;
+  }
+
+  if (game.adding) {
+    els.gameAddButton.disabled = true;
+    els.gameAddButton.textContent = "Adding";
+    els.gameAddButton.dataset.mode = "add";
+    els.gameAddButton.setAttribute("aria-busy", "true");
+    els.gameActionStatus.textContent = "Adding to queue\u2026";
+    return;
+  }
+
+  els.gameAddButton.disabled = false;
+  els.gameAddButton.textContent = "Add to queue";
+  els.gameAddButton.dataset.mode = "add";
+  els.gameActionStatus.textContent = "";
+}
+
+function renderGameContent() {
+  const game = state.game;
+  const item = game.item;
+  if (!item) return;
+
+  const details = game.details;
+  const image = (details && details.cover) || item.image || "";
+  if (image) {
+    if (els.gameCover.getAttribute("src") !== image) els.gameCover.src = image;
+    els.gameCover.hidden = false;
+    els.gameCoverEmpty.hidden = true;
+  } else {
+    els.gameCover.removeAttribute("src");
+    els.gameCover.hidden = true;
+    els.gameCoverEmpty.hidden = false;
+  }
+  els.gameCover.alt = "";
+
+  els.gameDetailTitle.textContent =
+    (details && details.title) || item.title || "Game details";
+  els.gameDetailMeta.textContent = gameDetailMeta(item, details);
+  renderGameLanguages(item);
+  renderGameTags(details);
+
+  const developer = (details && details.developer) || "";
+  els.gameDetailDeveloper.hidden = !developer;
+  els.gameDetailDeveloper.textContent = developer ? "Developer: " + developer : "";
+
+  renderGameDescription(details);
+  renderGameMirrors(details);
+
+  if (game.loading) {
+    els.gameLoadStatus.textContent = "Loading details\u2026";
+  } else {
+    els.gameLoadStatus.textContent = "";
+  }
+
+  els.gameLoadError.hidden = !game.failed;
+  els.gameLoadErrorText.textContent = game.failed
+    ? game.error || "Details could not load. Try again."
+    : "";
+
+  renderGameActions();
+}
+
+function clearGameActionError() {
+  els.gameActionError.hidden = true;
+  els.gameActionError.textContent = "";
+}
+
+function showGameActionError(message) {
+  els.gameActionError.hidden = false;
+  els.gameActionError.textContent = cleanErrorMessage(
+    message,
+    "Could not add the game."
+  );
+}
+
+function findGameItem(url) {
+  const target = normalizeGameUrl(url);
+  for (const item of state.library.items) {
+    if (normalizeGameUrl(item.url) === target) return item;
+  }
+  const sections = (state.home.data && state.home.data.sections) || [];
+  for (const section of sections) {
+    for (const item of section.items) {
+      if (normalizeGameUrl(item.url) === target) return item;
+    }
+  }
+  return null;
+}
+
+function itemFromLink(link) {
+  const title = link.querySelector(".feature-title, .release-title, .game-title");
+  const image = link.querySelector("img");
+  return {
+    url: link.dataset.url || link.href,
+    postId: 0,
+    title: title && title.textContent.trim() ? title.textContent.trim() : "Game details",
+    image: image ? image.src : "",
+    languages: [],
+    views: 0,
+    updatedAt: "",
+    updatedLabel: "",
+  };
+}
+
+function findGameLink(url) {
+  const target = normalizeGameUrl(url);
+  const links = document.querySelectorAll(
+    ".feature-link[data-url], .release-link[data-url], .game-link[data-url]"
+  );
+  for (const link of links) {
+    if (normalizeGameUrl(link.dataset.url) === target) return link;
+  }
+  return null;
+}
+
+function openGame(item, link) {
+  if (!item || !item.url) return;
+  const origin =
+    state.view === "game" ? state.game.origin || "home" : state.view || "home";
+  const ticket = state.game.ticket + 1;
+
+  state.game = {
+    item,
+    url: item.url,
+    origin,
+    originEl: link || null,
+    scrollTop: els.appMain.scrollTop,
+    details: cachedGameDetails(item.url),
+    loading: false,
+    failed: false,
+    adding: false,
+    error: "",
+    ticket,
+  };
+
+  clearGameActionError();
+  setView("game", { focus: false });
+  renderGameContent();
+  els.appMain.scrollTop = 0;
+  els.gameBack.focus({ preventScroll: true });
+
+  if (!state.game.details) loadGameDetails(item);
+}
+
+function closeGame() {
+  const game = state.game;
+  if (!game.item) return;
+
+  game.ticket += 1;
+  const origin = game.origin === "game" ? "home" : game.origin;
+  const originEl =
+    game.originEl && game.originEl.isConnected
+      ? game.originEl
+      : findGameLink(game.url);
+  const scrollTop = game.scrollTop;
+  const ticket = game.ticket;
+
+  state.game = {
+    item: null,
+    url: "",
+    origin,
+    originEl: null,
+    scrollTop: 0,
+    details: null,
+    loading: false,
+    failed: false,
+    adding: false,
+    error: "",
+    ticket,
+  };
+
+  setView(origin, { focus: false, autoLoad: false });
+  els.appMain.scrollTop = scrollTop;
+  if (originEl && originEl.isConnected) {
+    originEl.focus({ preventScroll: true });
+  }
+}
+
+async function loadGameDetails(item) {
+  const game = state.game;
+  if (!game.item) return;
+  if (normalizeGameUrl(game.item.url) !== normalizeGameUrl(item.url)) return;
+
+  const ticket = ++game.ticket;
+  game.loading = true;
+  game.failed = false;
+  game.error = "";
+  renderGameContent();
+
+  try {
+    const details = await api.getGameDetails({
+      postId: game.item.postId,
+      url: game.url,
+    });
+    if (state.game !== game || game.ticket !== ticket) return;
+
+    game.details = details;
+    game.loading = false;
+    game.failed = false;
+    storeGameDetails(game.url, details);
+    renderGameContent();
+  } catch (error) {
+    if (state.game !== game || game.ticket !== ticket) return;
+
+    const message = error && error.message ? error.message : "";
+    game.loading = false;
+    game.failed = true;
+    game.error = isNetworkError(message)
+      ? "Couldn't load details. Check your connection and try again."
+      : cleanErrorMessage(message, "Details could not load. Try again.");
+    renderGameContent();
+  }
+}
+
+async function addGameFromView() {
+  const game = state.game;
+  if (!game.item || game.adding) return;
+  if (jobForUrl(game.url)) {
+    renderGameActions();
+    return;
+  }
+
+  game.adding = true;
+  clearGameActionError();
+  renderGameActions();
+
+  try {
+    await api.addJob(game.url);
+    const jobs = await api.getJobs().catch(() => null);
+    if (jobs) {
+      state.jobs = jobs;
+      renderJobs();
+    }
+  } catch (error) {
+    if (state.game === game) {
+      showGameActionError(error && error.message ? error.message : "Could not add the game.");
+    }
+  } finally {
+    if (state.game === game) {
+      game.adding = false;
+      renderGameActions();
+    }
+  }
 }
 
 function clearGameError() {
@@ -530,7 +971,9 @@ function createGameCard(item) {
 
   const link = node.querySelector(".game-link");
   link.href = item.url;
-  link.setAttribute("aria-label", "Open " + item.title + " on Ryuugames");
+  link.dataset.url = item.url;
+  link.removeAttribute("target");
+  link.setAttribute("aria-label", "Open details for " + item.title);
 
   return node;
 }
@@ -873,9 +1316,9 @@ function renderHome(data) {
       const link = document.createElement("a");
       link.className = "feature-link";
       link.href = item.url;
-      link.target = "_blank";
+      link.dataset.url = item.url;
       link.rel = "noreferrer noopener";
-      link.setAttribute("aria-label", "Open " + item.title + " on Ryuugames");
+      link.setAttribute("aria-label", "Open details for " + item.title);
 
       if (item.image) {
         const isLead = mosaic[0] === item;
@@ -959,9 +1402,9 @@ function renderHome(data) {
       const link = document.createElement("a");
       link.className = "release-link";
       link.href = item.url;
-      link.target = "_blank";
+      link.dataset.url = item.url;
       link.rel = "noreferrer noopener";
-      link.setAttribute("aria-label", "Open " + item.title + " on Ryuugames");
+      link.setAttribute("aria-label", "Open details for " + item.title);
 
       if (item.image) {
         const thumb = document.createElement("span");
@@ -1368,19 +1811,26 @@ async function loadBlacklistResults(query) {
 }
 
 function setView(name, { focus = true, autoLoad = true } = {}) {
-  if (name !== "home" && name !== "queue" && name !== "library") return;
+  if (name !== "home" && name !== "queue" && name !== "library" && name !== "game") {
+    return;
+  }
   state.view = name;
 
-  for (const tab of viewTabs) {
-    const active = tab.dataset.view === name;
-    tab.classList.toggle("is-active", active);
-    if (active) tab.setAttribute("aria-current", "page");
-    else tab.removeAttribute("aria-current");
+  if (name !== "game") {
+    for (const tab of viewTabs) {
+      const active = tab.dataset.view === name;
+      tab.classList.toggle("is-active", active);
+      if (active) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
   }
 
   els.viewHome.hidden = name !== "home";
   els.viewQueue.hidden = name !== "queue";
   els.viewLibrary.hidden = name !== "library";
+  els.viewGame.hidden = name !== "game";
+
+  if (name === "game") return;
 
   if (name === "home") {
     if (autoLoad && !state.home.loaded && !state.home.loading) loadHome();
@@ -1472,8 +1922,35 @@ async function movePriority(index, direction) {
   renderPriority();
 }
 
+function applyTheme(value) {
+  const theme = value === "dark" ? "dark" : "light";
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  els.themeToggle.setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
+  try {
+    localStorage.setItem("ryuudm-theme", theme);
+  } catch {}
+}
+
+async function toggleTheme() {
+  const previous = state.theme;
+  const next = previous === "dark" ? "light" : "dark";
+  applyTheme(next);
+
+  try {
+    state.settings = await api.updateSettings({ theme: next });
+  } catch (error) {
+    applyTheme(previous);
+    els.footerStatus.textContent = cleanErrorMessage(
+      error && error.message,
+      "Could not save the theme."
+    );
+  }
+}
+
 async function loadSettings() {
   state.settings = await api.getSettings();
+  applyTheme(state.settings.theme);
   els.downloadDir.value = state.settings.downloadDir || "";
   renderPriority();
   renderBlacklistChips();
@@ -1533,6 +2010,7 @@ els.jobList.addEventListener("click", async (event) => {
 });
 
 els.openSettings.addEventListener("click", openSettings);
+els.themeToggle.addEventListener("click", toggleTheme);
 els.settingsClose.addEventListener("click", () => els.settingsDialog.close());
 els.openLogs.addEventListener("click", () => api.openLogs());
 
@@ -1818,6 +2296,45 @@ els.gameClear.addEventListener("click", () => {
   els.gameQuery.focus();
 });
 
+els.gameBack.addEventListener("click", closeGame);
+
+els.gameRetry.addEventListener("click", () => {
+  if (state.game.item) loadGameDetails(state.game.item);
+});
+
+els.gameAddButton.addEventListener("click", () => {
+  if (!state.game.item) return;
+  if (els.gameAddButton.dataset.mode === "open") {
+    setView("queue");
+    return;
+  }
+  addGameFromView();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || state.view !== "game") return;
+  if (els.settingsDialog.open || els.welcomeDialog.open) return;
+  event.preventDefault();
+  closeGame();
+});
+
+document.addEventListener("click", (event) => {
+  if (event.defaultPrevented) return;
+  const link = event.target.closest(".feature-link, .release-link, .game-link");
+  if (!link) return;
+
+  event.preventDefault();
+  const url = link.dataset.url || link.href;
+  const item = findGameItem(url) || itemFromLink(link);
+  openGame(item, link);
+});
+
+document.addEventListener("auxclick", (event) => {
+  if (event.button !== 1) return;
+  const link = event.target.closest(".feature-link, .release-link, .game-link");
+  if (link) event.preventDefault();
+});
+
 document.addEventListener("click", async (event) => {
   const button = event.target.closest(".game-add");
   if (!button) return;
@@ -1861,6 +2378,7 @@ api.onJobs((jobs) => {
   state.jobs = jobs;
   renderJobs();
   syncAddButtons();
+  if (state.view === "game") renderGameActions();
 });
 
 renderQuickPaths();

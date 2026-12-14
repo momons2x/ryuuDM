@@ -5,9 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://www.ryuugames.com;"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://ryuugames.com https://www.ryuugames.com;"
     />
     <title>RyuuDM</title>
+    <script src="theme-init.js"></script>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -28,6 +29,15 @@
 
           <div class="header-actions">
             <button type="button" class="header-link" id="open-downloads">Downloads</button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-compact theme-toggle"
+              id="theme-toggle"
+              aria-label="Dark mode"
+              aria-pressed="false"
+            >
+              Dark
+            </button>
             <button type="button" class="btn btn-secondary btn-compact" id="open-settings">
               Settings
             </button>
@@ -374,6 +384,77 @@
             </section>
           </div>
         </div>
+
+        <div class="view" id="view-game" hidden>
+          <button type="button" class="game-back" id="game-back">Back</button>
+
+          <article class="game-detail" aria-labelledby="game-detail-title">
+            <div class="game-detail-hero">
+              <div class="game-detail-cover">
+                <img id="game-cover" alt="" width="616" height="353" />
+                <span class="game-cover-empty" id="game-cover-empty" hidden>No cover</span>
+              </div>
+
+              <div class="game-detail-info">
+                <p class="overline">Game details</p>
+                <h1 class="game-detail-title" id="game-detail-title" tabindex="-1"></h1>
+                <p class="game-detail-meta" id="game-detail-meta"></p>
+
+                <div class="game-detail-langs" id="game-detail-langs" hidden></div>
+
+                <div class="game-detail-actions">
+                  <button type="button" class="btn btn-primary" id="game-add-button">
+                    Add to queue
+                  </button>
+                  <p
+                    class="game-action-status"
+                    id="game-action-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </div>
+                <p class="form-error" id="game-action-error" role="alert" hidden></p>
+
+                <div class="game-detail-tags-wrap" id="game-detail-tags-wrap" hidden>
+                  <p class="game-detail-label">Tags</p>
+                  <ul class="game-detail-tags" id="game-detail-tags"></ul>
+                </div>
+
+                <p class="game-detail-developer" id="game-detail-developer" hidden></p>
+              </div>
+            </div>
+
+            <p class="game-detail-load" id="game-load-status" role="status" aria-live="polite"></p>
+
+            <div class="game-detail-error" id="game-load-error" hidden>
+              <p id="game-load-error-text" role="alert"></p>
+              <button type="button" class="btn btn-secondary" id="game-retry">Try again</button>
+            </div>
+
+            <section
+              class="game-detail-section"
+              id="game-description-section"
+              aria-labelledby="game-description-title"
+              hidden
+            >
+              <h2 class="game-detail-heading" id="game-description-title">Description</h2>
+              <div class="game-description" id="game-description"></div>
+            </section>
+
+            <section
+              class="game-detail-section"
+              id="game-mirrors-section"
+              aria-labelledby="game-mirrors-title"
+              hidden
+            >
+              <h2 class="game-detail-heading" id="game-mirrors-title">Mirrors</h2>
+              <p class="helper">
+                Hosts listed on the game page. RyuuDM tries them in your priority order.
+              </p>
+              <div class="mirror-sections" id="game-mirror-sections"></div>
+            </section>
+          </article>
+        </div>
       </main>
 
       <footer class="app-footer">
@@ -490,7 +571,7 @@
 
     <template id="game-template">
       <li class="game-card">
-        <a class="game-link" target="_blank" rel="noreferrer noopener">
+        <a class="game-link" rel="noreferrer noopener">
           <div class="game-art">
             <img alt="" width="640" height="360" loading="lazy" decoding="async" />
             <span class="game-badges" hidden></span>

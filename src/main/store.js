@@ -12,6 +12,7 @@ class Store {
       downloadDir: path.join(downloadsDir, "RyuuDM"),
       blacklistedTags: [],
       hasSeenWelcome: false,
+      theme: "light",
       hostPriority: [
         "PixelDrain",
         "Mediafire",
