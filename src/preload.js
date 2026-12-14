@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("ryuudm", {
   homeSections: () => ipcRenderer.invoke("discover:home"),
   searchTags: (query) => ipcRenderer.invoke("discover:tags", query),
   getGameDetails: (input) => ipcRenderer.invoke("game:details", input),
+  testNetwork: () => ipcRenderer.invoke("network:test"),
 
   onJobs: (callback) => {
     const listener = (_event, jobs) => callback(jobs);

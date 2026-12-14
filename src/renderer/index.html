@@ -55,8 +55,8 @@
       <main class="app-main">
         <div class="net-banner" id="net-banner" role="status" aria-live="polite" hidden>
           <p class="net-banner-text">
-            Couldn't load the catalog. Check your connection. Your network may be
-            blocking the site; RyuuDM does not bypass network restrictions.
+            Couldn't load the catalog. Check your connection. You can try the built-in
+            bypass or a proxy in Settings.
           </p>
           <a
             class="net-banner-link"
@@ -483,6 +483,61 @@
         </div>
 
         <div class="settings-group">
+          <h3 class="group-title">Network</h3>
+          <p class="helper">
+            Choose how RyuuDM reaches the catalog. The built-in bypass stays on this
+            computer and does not use a relay server.
+          </p>
+
+          <label class="field-label" for="network-mode">Connection mode</label>
+          <select id="network-mode" class="network-select">
+            <option value="direct">Direct</option>
+            <option value="builtin-bypass">Built-in bypass (DoH + TLS split)</option>
+            <option value="custom-proxy">Custom proxy</option>
+          </select>
+          <p class="helper" id="network-mode-help">
+            Use the normal connection. No proxy is started.
+          </p>
+
+          <div class="network-proxy-field" id="custom-proxy-field" hidden>
+            <label class="field-label" for="custom-proxy-url">Proxy address</label>
+            <input
+              id="custom-proxy-url"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="socks5h://127.0.0.1:9050"
+            />
+            <p class="helper">
+              Use an http:// or socks5h:// address. The socks5h form sends DNS through
+              the proxy.
+            </p>
+          </div>
+
+          <label class="checkbox-row" for="proxy-downloads">
+            <input type="checkbox" id="proxy-downloads" />
+            <span>Apply to mirror downloads</span>
+          </label>
+          <p class="helper">
+            Catalog and metadata always use this mode. Mirror files stay direct unless
+            this is enabled.
+          </p>
+
+          <div class="settings-actions">
+            <button type="button" class="btn btn-secondary" id="network-test">
+              Test connection
+            </button>
+            <span
+              class="network-test-status"
+              id="network-test-status"
+              role="status"
+              aria-live="polite"
+            ></span>
+          </div>
+          <p class="form-error" id="network-error" role="alert" hidden></p>
+        </div>
+
+        <div class="settings-group">
           <h3 class="group-title">Troubleshooting</h3>
           <p class="helper">
             Logs and queue data stay on this computer. Open the log folder when you need
@@ -523,8 +578,8 @@
           </div>
         </div>
         <p class="helper">
-          If the catalog does not load, your network may be blocking the site. RyuuDM
-          does not bypass network restrictions. The README explains what to check.
+          If the catalog does not load, check your connection. Settings has a built-in
+          bypass and a custom proxy option. Both stay on this computer.
         </p>
         <div class="welcome-actions">
           <button type="button" class="btn btn-primary" id="welcome-start">

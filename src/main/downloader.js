@@ -4,11 +4,13 @@ const path = require("node:path");
 const http = require("node:http");
 const https = require("node:https");
 const { EventEmitter } = require("node:events");
-const { File } = require("megajs");
+const { File, API } = require("megajs");
 
 const { resolveGame } = require("./ryuugames");
 const { resolveHost, hostLabel } = require("./hosts");
 const { USER_AGENT } = require("./curl");
+const { getProxyAgents } = require("./network/proxy-agent");
+const { createProxyFetch } = require("./network/proxy-fetch");
 const log = require("./log");
 
 const GAME_HOST = /(^|\.)ryuugames\.com$/i;
@@ -125,6 +127,23 @@ class Downloader extends EventEmitter {
     this.queue = [];
     this.activeId = null;
     this.lastEmit = 0;
+    this.network = { mode: "direct", proxyUrl: "", proxyDownloads: false };
+  }
+
+  setNetwork(network) {
+    const value = network && typeof network === "object" ? network : {};
+    this.network = {
+      mode: value.mode === "builtin-bypass" || value.mode === "custom-proxy"
+        ? value.mode
+        : "direct",
+      proxyUrl: typeof value.proxyUrl === "string" ? value.proxyUrl : "",
+      proxyDownloads: Boolean(value.proxyDownloads),
+    };
+  }
+
+  downloadProxyUrl() {
+    if (!this.network.proxyDownloads) return "";
+    return this.network.proxyUrl || "";
   }
 
   createJob(input) {
@@ -511,7 +530,15 @@ class Downloader extends EventEmitter {
         if (descriptor.referer) headers.Referer = descriptor.referer;
         if (startOffset > 0) headers.Range = "bytes=" + startOffset + "-";
 
-        const request = lib.get(target, { headers }, (response) => {
+        const proxyUrl = this.downloadProxyUrl();
+        const agents = proxyUrl ? getProxyAgents(proxyUrl) : null;
+        const agent = agents
+          ? target.startsWith("https:")
+            ? agents.https
+            : agents.http
+          : undefined;
+
+        const request = lib.get(target, { headers, agent }, (response) => {
           const status = response.statusCode || 0;
           if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
             response.resume();
@@ -620,7 +647,19 @@ class Downloader extends EventEmitter {
   }
 
   async downloadMega(job, descriptor, dir, partPath) {
-    const file = File.fromURL(descriptor.url);
+    const proxyUrl = this.downloadProxyUrl();
+    let file;
+    if (proxyUrl) {
+      const agents = getProxyAgents(proxyUrl);
+      const api = new API(false, {
+        httpAgent: agents.http,
+        httpsAgent: agents.https,
+        fetch: createProxyFetch(proxyUrl),
+      });
+      file = File.fromURL(descriptor.url, { api });
+    } else {
+      file = File.fromURL(descriptor.url);
+    }
     await file.loadAttributes();
 
     let startOffset = 0;

@@ -8,6 +8,12 @@ const USER_AGENT =
 
 const MAX_OUTPUT = 24 * 1024 * 1024;
 let requestSeq = 0;
+let networkProxyUrl = "";
+
+function setCurlNetwork(network) {
+  networkProxyUrl =
+    network && typeof network.proxyUrl === "string" ? network.proxyUrl.trim() : "";
+}
 
 function parseResponse(headersText, originalUrl) {
   const blocks = [];
@@ -127,7 +133,7 @@ function runCurl(args, { timeout = 45000 } = {}) {
 }
 
 function baseArgs() {
-  return [
+  const args = [
     "-sS",
     "-L",
     "--compressed",
@@ -140,6 +146,10 @@ function baseArgs() {
     "-H",
     "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
   ];
+  if (networkProxyUrl) {
+    args.push("--proxy", networkProxyUrl, "--noproxy", "");
+  }
+  return args;
 }
 
 async function httpGetText(url, { referer, timeout } = {}) {
@@ -175,4 +185,10 @@ function isChallengePage(status, text) {
   );
 }
 
-module.exports = { httpGetText, postForm, isChallengePage, USER_AGENT };
+module.exports = {
+  httpGetText,
+  postForm,
+  isChallengePage,
+  USER_AGENT,
+  setCurlNetwork,
+};

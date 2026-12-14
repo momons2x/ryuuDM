@@ -2155,6 +2155,64 @@ input[type="text"]:focus {
   gap: 8px;
 }
 
+.network-select {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.network-proxy-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.checkbox-row input:disabled {
+  cursor: not-allowed;
+}
+
+.checkbox-row input:disabled + span {
+  color: var(--muted);
+}
+
+.network-test-status {
+  flex: 1 1 200px;
+  min-width: 0;
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.network-test-status[data-state="ok"] {
+  color: var(--success);
+}
+
+.network-test-status[data-state="error"] {
+  color: var(--danger);
+}
+
 .welcome-body {
   display: flex;
   flex-direction: column;
@@ -2578,6 +2636,27 @@ input[type="text"]:focus {
   .settings-body {
     max-height: calc(100vh - 26px);
     padding: 16px;
+  }
+
+  .network-select,
+  .network-proxy-field input {
+    min-height: 44px;
+  }
+
+  .checkbox-row {
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .checkbox-row input {
+    width: 20px;
+    height: 20px;
+    margin-top: 0;
+  }
+
+  .network-test-status {
+    flex-basis: 100%;
+    align-self: auto;
   }
 
   .welcome-body {

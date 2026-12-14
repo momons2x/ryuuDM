@@ -1,6 +1,6 @@
 {
   "name": "ryuudm",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "RyuuDM - a desktop front end for the Ryuugames catalog",
   "author": "momons2x",
   "license": "MIT",
@@ -13,7 +13,7 @@
   "scripts": {
     "start": "electron .",
     "resolve": "node test/resolve-test.js",
-    "test": "node test/blacklist-test.js && node test/links-test.js && node test/game-details-test.js && node test/theme-test.js",
+    "test": "node test/blacklist-test.js && node test/links-test.js && node test/game-details-test.js && node test/theme-test.js && node test/network-test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win nsis portable"
   },

@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const { DEFAULT_NETWORK, normalizeNetwork } = require("./network/config");
 const log = require("./log");
 
 class Store {
@@ -13,6 +14,7 @@ class Store {
       blacklistedTags: [],
       hasSeenWelcome: false,
       theme: "light",
+      network: { ...DEFAULT_NETWORK },
       hostPriority: [
         "PixelDrain",
         "Mediafire",
@@ -23,6 +25,7 @@ class Store {
         "Datanodes",
       ],
     });
+    this.settings.network = normalizeNetwork(this.settings.network);
     this._jobsTimer = null;
     this._pendingJobs = null;
   }
@@ -61,6 +64,7 @@ class Store {
 
   updateSettings(patch) {
     this.settings = { ...this.settings, ...patch };
+    this.settings.network = normalizeNetwork(this.settings.network);
     this.write(this.settingsPath, this.settings);
     return this.settings;
   }

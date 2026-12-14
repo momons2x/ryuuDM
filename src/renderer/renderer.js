@@ -77,6 +77,14 @@ const els = {
   settingsDialog: document.getElementById("settings-dialog"),
   openSettings: document.getElementById("open-settings"),
   themeToggle: document.getElementById("theme-toggle"),
+  networkMode: document.getElementById("network-mode"),
+  networkModeHelp: document.getElementById("network-mode-help"),
+  customProxyField: document.getElementById("custom-proxy-field"),
+  customProxyUrl: document.getElementById("custom-proxy-url"),
+  proxyDownloads: document.getElementById("proxy-downloads"),
+  networkTest: document.getElementById("network-test"),
+  networkTestStatus: document.getElementById("network-test-status"),
+  networkError: document.getElementById("network-error"),
   settingsClose: document.getElementById("settings-close"),
   openLogs: document.getElementById("open-logs"),
   welcomeDialog: document.getElementById("welcome-dialog"),
@@ -233,6 +241,13 @@ const TOP_TAGS = [
   { id: 21818, name: "Animated" },
   { id: 620, name: "RPGM" },
 ];
+
+const NETWORK_MODE_HELP = {
+  direct: "Uses the normal connection. No proxy is started.",
+  "builtin-bypass":
+    "Bypasses ISP DNS and SNI blocks locally without external servers.",
+  "custom-proxy": "Routes catalog traffic through a local HTTP or SOCKS5 proxy.",
+};
 
 function formatCount(value) {
   return Number(value || 0).toLocaleString("en-US");
@@ -1948,10 +1963,124 @@ async function toggleTheme() {
   }
 }
 
+function isProxyAddress(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return ["http:", "socks5:", "socks5h:"].includes(url.protocol) && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function clearNetworkError() {
+  els.networkError.hidden = true;
+  els.networkError.textContent = "";
+}
+
+function showNetworkError(message) {
+  els.networkError.hidden = false;
+  els.networkError.textContent = cleanErrorMessage(
+    message,
+    "Could not save the network settings."
+  );
+}
+
+function setNetworkTestStatus(text, state) {
+  els.networkTestStatus.textContent = text || "";
+  if (state) els.networkTestStatus.dataset.state = state;
+  else els.networkTestStatus.removeAttribute("data-state");
+}
+
+function networkFromUI() {
+  const current = (state.settings && state.settings.network) || {};
+  return {
+    mode: els.networkMode.value,
+    customProxyUrl: els.customProxyUrl.value.trim(),
+    dohProvider: current.dohProvider || "https://1.1.1.1/dns-query",
+    proxyDownloads: els.proxyDownloads.checked,
+  };
+}
+
+function updateNetworkUI() {
+  const mode = els.networkMode.value;
+  els.networkModeHelp.textContent = NETWORK_MODE_HELP[mode] || NETWORK_MODE_HELP.direct;
+  els.customProxyField.hidden = mode !== "custom-proxy";
+  els.proxyDownloads.disabled = mode === "direct";
+}
+
+function renderNetworkSettings() {
+  const network = (state.settings && state.settings.network) || {};
+  els.networkMode.value = ["direct", "builtin-bypass", "custom-proxy"].includes(
+    network.mode
+  )
+    ? network.mode
+    : "direct";
+  els.customProxyUrl.value = network.customProxyUrl || "";
+  els.proxyDownloads.checked = Boolean(network.proxyDownloads);
+  updateNetworkUI();
+  clearNetworkError();
+  setNetworkTestStatus("");
+}
+
+async function saveNetworkFromUI() {
+  const network = networkFromUI();
+  if (network.mode === "custom-proxy" && !isProxyAddress(network.customProxyUrl)) {
+    showNetworkError("Enter an http:// or socks5h:// proxy address.");
+    return false;
+  }
+
+  clearNetworkError();
+  setNetworkTestStatus("");
+
+  try {
+    state.settings = await api.updateSettings({ network });
+    renderNetworkSettings();
+    return true;
+  } catch (error) {
+    showNetworkError(
+      error && error.message ? error.message : "Could not save the network settings."
+    );
+    return false;
+  }
+}
+
+async function testNetworkConnection() {
+  if (els.networkTest.disabled) return;
+  els.networkTest.disabled = true;
+
+  const saved = await saveNetworkFromUI();
+  if (!saved) {
+    els.networkTest.disabled = false;
+    return;
+  }
+
+  setNetworkTestStatus("Testing connection\u2026", "busy");
+  try {
+    const result = await api.testNetwork();
+    if (result && result.ok) {
+      setNetworkTestStatus("Reachable in " + result.latency + " ms.", "ok");
+    } else {
+      setNetworkTestStatus(
+        "Test failed: " + ((result && result.error) || "Connection failed."),
+        "error"
+      );
+    }
+  } catch (error) {
+    setNetworkTestStatus(
+      "Test failed: " +
+        cleanErrorMessage(error && error.message, "Connection failed."),
+      "error"
+    );
+  } finally {
+    els.networkTest.disabled = false;
+  }
+}
+
 async function loadSettings() {
   state.settings = await api.getSettings();
   applyTheme(state.settings.theme);
   els.downloadDir.value = state.settings.downloadDir || "";
+  renderNetworkSettings();
   renderPriority();
   renderBlacklistChips();
   renderBlacklistResults();
@@ -2011,6 +2140,18 @@ els.jobList.addEventListener("click", async (event) => {
 
 els.openSettings.addEventListener("click", openSettings);
 els.themeToggle.addEventListener("click", toggleTheme);
+els.networkMode.addEventListener("change", () => {
+  updateNetworkUI();
+  saveNetworkFromUI();
+});
+els.customProxyUrl.addEventListener("change", () => saveNetworkFromUI());
+els.customProxyUrl.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  saveNetworkFromUI();
+});
+els.proxyDownloads.addEventListener("change", () => saveNetworkFromUI());
+els.networkTest.addEventListener("click", testNetworkConnection);
 els.settingsClose.addEventListener("click", () => els.settingsDialog.close());
 els.openLogs.addEventListener("click", () => api.openLogs());
 

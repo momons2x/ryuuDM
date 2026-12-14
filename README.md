@@ -11,7 +11,8 @@ The library is a maze of covers, tags, and pages that hide their files behind a 
 - **Game details.** Open any cover or result for the cover, languages, dates, tags, description, size, and the mirror hosts listed on the game page. Add to the queue from there; RyuuDM still picks a mirror by your host priority.
 - **Queue.** Add a game from the details view or a card, paste a game page, or paste a direct mirror link. For game pages, RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Paused transfers keep their place and resume later.
 - **Theme.** Switch between light and dark from the header. The choice is saved with your settings.
-- **Settings.** Choose the download folder, reorder the mirror hosts, manage your blacklisted tags, and open the log folder.
+- **Network.** Three modes for the catalog. Direct uses the normal connection. Built-in bypass resolves names over DNS-over-HTTPS and splits the first TLS packet locally to get past ISP DNS and SNI blocks, and it runs on your computer with no relay server. Custom proxy sends catalog requests through an address you supply, such as Tor or Cloudflare WARP. Mirror downloads stay direct unless you turn on Apply to mirror downloads.
+- **Settings.** Choose the download folder, set the network mode, reorder the mirror hosts, manage your blacklisted tags, and open the log folder.
 
 ## Download
 
@@ -19,11 +20,11 @@ Windows 10 or 11, 64-bit. The app needs an internet connection and the system `c
 
 ### Installer
 
-Download `RyuuDM-Setup-0.4.0.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
+Download `RyuuDM-Setup-0.5.0.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
 
 ### Portable
 
-Download `RyuuDM-0.4.0-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
+Download `RyuuDM-0.5.0-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
 
 The builds are not code-signed, so Windows SmartScreen may show a warning. Use "More info" then "Run anyway" if you downloaded the file from this repository and trust it.
 
@@ -42,7 +43,9 @@ Paste one link per line in the add box. RyuuDM accepts Ryuugames game pages and 
 
 ## Troubleshooting
 
-If the catalog does not load, check your connection first. Some networks block the library site. RyuuDM does not bypass network restrictions, so on a blocked connection it cannot reach the catalog. Try a network you control or a different connection.
+If the catalog does not load, check your connection first. Some networks block the library site through DNS or SNI filtering. Open Settings, then Network, and try Built-in bypass, which stays on this computer. If you already run a proxy such as Tor (`socks5h://127.0.0.1:9050`) or Cloudflare WARP (`http://127.0.0.1:40000`), choose Custom proxy and paste the address.
+
+Mirror downloads stay direct by default. Turn on Apply to mirror downloads only if a mirror is also blocked, since a slow proxy will slow large files down too.
 
 Logs live in `%APPDATA%\ryuudm\logs\app.log`. Open the folder from Settings, then Open logs. The queue and settings are in `%APPDATA%\ryuudm`; writes are atomic, so a crash should not leave a half-written file.
 
@@ -51,6 +54,8 @@ If a mirror is dead, the queue skips it and tries the next host in your priority
 ## Privacy
 
 RyuuDM has no accounts and no telemetry. It requests the library site and the mirror hosts you download from. Queue, settings, and logs stay on your computer.
+
+The built-in bypass runs inside the app on `127.0.0.1` and does not send your traffic through a third-party server. A custom proxy does route your catalog traffic through the proxy you choose, so use one you control and trust.
 
 ## About the library
 
