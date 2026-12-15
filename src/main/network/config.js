@@ -1,6 +1,6 @@
 const DEFAULT_DOH = "https://1.1.1.1/dns-query";
 const DEFAULT_NETWORK = Object.freeze({
-  mode: "direct",
+  mode: "builtin-bypass",
   customProxyUrl: "",
   dohProvider: DEFAULT_DOH,
   proxyDownloads: false,
@@ -28,7 +28,7 @@ function isValidDohUrl(value) {
 
 function normalizeNetwork(value) {
   const source = value && typeof value === "object" ? value : {};
-  const mode = NETWORK_MODES.has(source.mode) ? source.mode : "direct";
+  const mode = NETWORK_MODES.has(source.mode) ? source.mode : DEFAULT_NETWORK.mode;
   const proxyValue = String(source.customProxyUrl || "").trim();
   const dohValue = String(source.dohProvider || "").trim();
 

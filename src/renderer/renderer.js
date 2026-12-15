@@ -2014,7 +2014,7 @@ function renderNetworkSettings() {
     network.mode
   )
     ? network.mode
-    : "direct";
+    : "builtin-bypass";
   els.customProxyUrl.value = network.customProxyUrl || "";
   els.proxyDownloads.checked = Boolean(network.proxyDownloads);
   updateNetworkUI();

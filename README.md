@@ -11,7 +11,7 @@ The library is a maze of covers, tags, and pages that hide their files behind a 
 - **Game details.** Open any cover or result for the cover, languages, dates, tags, description, size, and the mirror hosts listed on the game page. Add to the queue from there; RyuuDM still picks a mirror by your host priority.
 - **Queue.** Add a game from the details view or a card, paste a game page, or paste a direct mirror link. For game pages, RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Paused transfers keep their place and resume later.
 - **Theme.** Switch between light and dark from the header. The choice is saved with your settings.
-- **Network.** Three modes for the catalog. Direct uses the normal connection. Built-in bypass resolves names over DNS-over-HTTPS and splits the first TLS packet locally to get past ISP DNS and SNI blocks, and it runs on your computer with no relay server. Custom proxy sends catalog requests through an address you supply, such as Tor or Cloudflare WARP. Mirror downloads stay direct unless you turn on Apply to mirror downloads.
+- **Network.** Three modes for the catalog. Built-in bypass is the default: it resolves names over DNS-over-HTTPS and splits the first TLS packet locally to get past ISP DNS and SNI blocks, and it runs on your computer with no relay server. Direct uses the normal connection. Custom proxy sends catalog requests through an address you supply, such as Tor or Cloudflare WARP. Mirror downloads stay direct unless you turn on Apply to mirror downloads.
 - **Settings.** Choose the download folder, set the network mode, reorder the mirror hosts, manage your blacklisted tags, and open the log folder.
 
 ## Download

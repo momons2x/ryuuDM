@@ -90,10 +90,11 @@ function closeServer(server) {
 }
 
 const defaults = normalizeNetwork();
-assert.equal(defaults.mode, "direct");
+assert.equal(defaults.mode, "builtin-bypass");
 assert.equal(defaults.customProxyUrl, "");
 assert.equal(defaults.proxyDownloads, false);
 assert.match(defaults.dohProvider, /^https:\/\//);
+assert.equal(normalizeNetwork({ mode: "direct" }).mode, "direct");
 
 const custom = normalizeNetwork({
   mode: "custom-proxy",
@@ -110,7 +111,7 @@ assert.equal(
     .customProxyUrl,
   ""
 );
-assert.equal(normalizeNetwork({ mode: "unknown" }).mode, "direct");
+assert.equal(normalizeNetwork({ mode: "unknown" }).mode, "builtin-bypass");
 assert.equal(
   chromiumProxyRules("socks5h://127.0.0.1:9050"),
   "socks5://127.0.0.1:9050"

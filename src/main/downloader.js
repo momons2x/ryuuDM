@@ -127,7 +127,7 @@ class Downloader extends EventEmitter {
     this.queue = [];
     this.activeId = null;
     this.lastEmit = 0;
-    this.network = { mode: "direct", proxyUrl: "", proxyDownloads: false };
+    this.network = { mode: "builtin-bypass", proxyUrl: "", proxyDownloads: false };
   }
 
   setNetwork(network) {
@@ -135,7 +135,7 @@ class Downloader extends EventEmitter {
     this.network = {
       mode: value.mode === "builtin-bypass" || value.mode === "custom-proxy"
         ? value.mode
-        : "direct",
+        : "builtin-bypass",
       proxyUrl: typeof value.proxyUrl === "string" ? value.proxyUrl : "",
       proxyDownloads: Boolean(value.proxyDownloads),
     };

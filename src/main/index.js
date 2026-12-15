@@ -31,7 +31,7 @@ let mainWindow = null;
 let store = null;
 let downloader = null;
 let activeBypass = null;
-let activeNetwork = { mode: "direct", proxyUrl: "", proxyDownloads: false };
+let activeNetwork = { mode: "builtin-bypass", proxyUrl: "", proxyDownloads: false };
 let networkApplyQueue = Promise.resolve();
 
 function normalizedTheme(value) {
