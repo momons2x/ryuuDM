@@ -21,11 +21,11 @@ Windows 10 or 11, 64-bit. The app needs an internet connection and the system `c
 
 ### Installer
 
-Download `RyuuDM-Setup-0.5.0.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
+Download `RyuuDM-Setup-0.5.1.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
 
 ### Portable
 
-Download `RyuuDM-0.5.0-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
+Download `RyuuDM-0.5.1-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
 
 The builds are not code-signed, so Windows SmartScreen may show a warning. Use "More info" then "Run anyway" if you downloaded the file from this repository and trust it.
 
