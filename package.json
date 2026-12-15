@@ -13,7 +13,7 @@
   "scripts": {
     "start": "electron .",
     "resolve": "node test/resolve-test.js",
-    "test": "node test/blacklist-test.js && node test/links-test.js && node test/game-details-test.js && node test/theme-test.js && node test/network-test.js",
+    "test": "node test/blacklist-test.js && node test/links-test.js && node test/game-details-test.js && node test/theme-test.js && node test/network-test.js && node test/extract-test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win nsis portable"
   },
@@ -38,6 +38,12 @@
       "package.json",
       "README.md",
       "LICENSE"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/7zip",
+        "to": "7zip"
+      }
     ],
     "win": {
       "target": [

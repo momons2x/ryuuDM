@@ -1772,7 +1772,8 @@ button:disabled {
 }
 
 .game-action-status[data-state="downloading"],
-.game-action-status[data-state="resolving"] {
+.game-action-status[data-state="resolving"],
+.game-action-status[data-state="extracting"] {
   color: var(--accent);
 }
 
@@ -2034,7 +2035,8 @@ input[type="text"]:focus {
   white-space: nowrap;
 }
 
-.job-status[data-state="downloading"] {
+.job-status[data-state="downloading"],
+.job-status[data-state="extracting"] {
   border-color: var(--accent-soft);
   background: #f3eafc;
   color: #5d3a8e;

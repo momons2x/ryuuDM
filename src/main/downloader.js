@@ -11,6 +11,7 @@ const { resolveHost, hostLabel } = require("./hosts");
 const { USER_AGENT } = require("./curl");
 const { getProxyAgents } = require("./network/proxy-agent");
 const { createProxyFetch } = require("./network/proxy-fetch");
+const { extractArchive, isArchivePath } = require("./extract");
 const log = require("./log");
 
 const GAME_HOST = /(^|\.)ryuugames\.com$/i;
@@ -83,6 +84,16 @@ function uniquePath(dir, base) {
   let index = 1;
   while (fs.existsSync(candidate)) {
     candidate = path.join(dir, stem + " (" + index + ")" + ext);
+    index += 1;
+  }
+  return candidate;
+}
+
+function uniqueDir(dir, base) {
+  let candidate = path.join(dir, base);
+  let index = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(dir, base + " (" + index + ")");
     index += 1;
   }
   return candidate;
@@ -161,6 +172,9 @@ class Downloader extends EventEmitter {
       filename: null,
       filePath: null,
       error: null,
+      extractDir: null,
+      extractWarning: null,
+      pendingExtraction: false,
       mirrors: [],
       tried: [],
       descriptor: null,
@@ -179,7 +193,7 @@ class Downloader extends EventEmitter {
       if (!saved || !saved.id) continue;
       const job = {
         ...saved,
-        status: ["downloading", "resolving", "ready"].includes(saved.status)
+        status: ["downloading", "resolving", "extracting", "ready"].includes(saved.status)
           ? "paused"
           : saved.status,
         speed: 0,
@@ -205,6 +219,9 @@ class Downloader extends EventEmitter {
         filename: job.filename,
         filePath: job.filePath,
         error: job.error,
+        extractDir: job.extractDir || null,
+        extractWarning: job.extractWarning || null,
+        pendingExtraction: Boolean(job.pendingExtraction),
         sizeText: job.sizeText,
         mirrors: job.mirrors,
         tried: job.tried,
@@ -323,6 +340,20 @@ class Downloader extends EventEmitter {
   async process(job) {
     job._pauseRequested = false;
     if (job._removed) return;
+
+    if (
+      job.pendingExtraction &&
+      !job.descriptor &&
+      job.filePath &&
+      isArchivePath(job.filePath) &&
+      fs.existsSync(job.filePath)
+    ) {
+      const dir = await this.ensureDir();
+      await this.extractIfArchive(job, dir);
+      if (job._removed) return;
+      this.update(job, { status: "completed", progress: 100, speed: 0, error: null });
+      return;
+    }
 
     if (job.descriptor) {
       this.update(job, { status: "downloading", error: null, speed: 0 });
@@ -503,6 +534,73 @@ class Downloader extends EventEmitter {
       await this.downloadMega(job, descriptor, dir, partPath);
     } else {
       await this.downloadHttp(job, descriptor, dir, partPath);
+    }
+
+    await this.extractIfArchive(job, dir);
+  }
+
+  async extractIfArchive(job, dir) {
+    const archivePath = job.filePath;
+    if (!archivePath || !isArchivePath(archivePath)) return;
+
+    try {
+      const stat = await fsp.stat(archivePath);
+      if (!stat.isFile()) return;
+    } catch {
+      return;
+    }
+
+    const baseName =
+      sanitizeName(
+        job.title || path.basename(archivePath, path.extname(archivePath))
+      ) || "game";
+    const targetDir =
+      job.extractDir && fs.existsSync(job.extractDir)
+        ? job.extractDir
+        : uniqueDir(dir, baseName);
+
+    job.pendingExtraction = true;
+    job.extractDir = targetDir;
+    this.update(job, {
+      status: "extracting",
+      speed: 0,
+      error: null,
+      extractDir: targetDir,
+      pendingExtraction: true,
+    });
+
+    try {
+      await extractArchive({ archivePath, targetDir });
+      try {
+        await fsp.unlink(archivePath);
+      } catch (error) {
+        log.warn("Could not remove archive after extraction for " + job.id, error);
+      }
+      job.pendingExtraction = false;
+      job.extractWarning = null;
+      job.filePath = targetDir;
+      job.filename = path.basename(targetDir);
+      this.update(job, {
+        filePath: targetDir,
+        filename: job.filename,
+        extractDir: targetDir,
+        extractWarning: null,
+        pendingExtraction: false,
+      });
+    } catch (error) {
+      job.pendingExtraction = false;
+      const message = "Could not extract the archive: " + error.message;
+      log.warn("Extraction failed for " + job.id + ": " + error.message);
+      try {
+        await fsp.rm(targetDir, { recursive: true, force: true });
+      } catch {}
+      job.extractDir = null;
+      job.extractWarning = message;
+      this.update(job, {
+        extractDir: null,
+        extractWarning: message,
+        pendingExtraction: false,
+      });
     }
   }
 

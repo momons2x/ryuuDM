@@ -8,6 +8,7 @@ const {
   session,
 } = require("electron");
 const path = require("node:path");
+const fs = require("node:fs");
 
 const { Store } = require("./store");
 const { Downloader, isSupportedLink } = require("./downloader");
@@ -343,8 +344,11 @@ function registerIpc() {
   ipcMain.handle("job:open-folder", (_event, id) => {
     const job = downloader.jobs.get(id);
     if (!job) return false;
-    if (job.filePath && require("node:fs").existsSync(job.filePath)) {
-      shell.showItemInFolder(job.filePath);
+    if (job.extractDir && fs.existsSync(job.extractDir)) {
+      shell.openPath(job.extractDir);
+    } else if (job.filePath && fs.existsSync(job.filePath)) {
+      if (fs.statSync(job.filePath).isDirectory()) shell.openPath(job.filePath);
+      else shell.showItemInFolder(job.filePath);
     } else {
       shell.openPath(store.getSettings().downloadDir);
     }

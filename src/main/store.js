@@ -103,13 +103,19 @@ class Store {
       input: job.input,
       title: job.title,
       host: job.host,
-      status: job.status === "downloading" ? "paused" : job.status,
+      status:
+        job.status === "downloading" || job.status === "extracting"
+          ? "paused"
+          : job.status,
       progress: job.progress,
       received: job.received,
       total: job.total,
       filename: job.filename,
       filePath: job.filePath,
       error: job.error,
+      extractDir: job.extractDir || null,
+      extractWarning: job.extractWarning || null,
+      pendingExtraction: Boolean(job.pendingExtraction),
       sizeText: job.sizeText,
       mirrors: job.mirrors,
       tried: job.tried,

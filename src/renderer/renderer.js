@@ -188,6 +188,7 @@ const STATUS_LABELS = {
   pending: "Waiting",
   resolving: "Resolving mirrors",
   downloading: "Downloading",
+  extracting: "Extracting",
   paused: "Paused",
   completed: "Done",
   failed: "Failed",
@@ -340,7 +341,8 @@ function updateRow(el, job) {
 
   const meta = [];
   const hostRelevant =
-    job.host && ["downloading", "paused", "completed"].includes(job.status);
+    job.host &&
+    ["downloading", "extracting", "paused", "completed"].includes(job.status);
   if (hostRelevant) meta.push(job.host);
   if (job.total) meta.push(formatBytes(job.total));
   else if (job.sizeText) meta.push(job.sizeText);
@@ -358,7 +360,10 @@ function updateRow(el, job) {
 
   const total = Number.isFinite(job.total) && job.total > 0 ? job.total : null;
   const received = Number(job.received) || 0;
-  const progress = job.status === "completed" ? 100 : Math.max(0, Math.min(100, Number(job.progress) || 0));
+  const progress =
+    job.status === "completed" || job.status === "extracting"
+      ? 100
+      : Math.max(0, Math.min(100, Number(job.progress) || 0));
   const downloading = job.status === "downloading";
 
   parts.track.setAttribute("aria-valuenow", String(progress));
@@ -392,6 +397,10 @@ function updateRow(el, job) {
     parts.progressText.textContent = partsText.join(" · ");
   } else if (job.status === "resolving") {
     parts.progressText.textContent = "Reading the page and mirror links";
+  } else if (job.status === "extracting") {
+    parts.progressText.textContent = job.filename
+      ? "Extracting " + job.filename
+      : "Extracting archive";
   } else if (job.status === "completed") {
     parts.progressText.textContent = job.filename
       ? "Saved " + job.filename
@@ -406,15 +415,18 @@ function updateRow(el, job) {
     parts.progressText.textContent = "";
   }
 
-  if (job.error) {
+  if (job.error || job.extractWarning) {
     parts.error.hidden = false;
-    parts.error.textContent = job.error;
+    parts.error.textContent = job.error || job.extractWarning;
   } else {
     parts.error.hidden = true;
     parts.error.textContent = "";
   }
 
-  const busy = job.status === "downloading" || job.status === "resolving";
+  const busy =
+    job.status === "downloading" ||
+    job.status === "resolving" ||
+    job.status === "extracting";
   const paused = job.status === "paused";
   parts.pause.hidden = !(busy || paused);
   parts.pause.textContent = paused ? "Resume" : "Pause";
@@ -452,20 +464,29 @@ function renderJobs() {
     }
   }
 
-  const counts = { downloading: 0, resolving: 0, pending: 0, paused: 0, completed: 0, failed: 0 };
+  const counts = {
+    downloading: 0,
+    resolving: 0,
+    extracting: 0,
+    pending: 0,
+    paused: 0,
+    completed: 0,
+    failed: 0,
+  };
   for (const job of jobs) {
     if (counts[job.status] !== undefined) counts[job.status] += 1;
   }
   const summary = [];
   if (counts.downloading) summary.push(counts.downloading + " downloading");
   if (counts.resolving) summary.push(counts.resolving + " resolving");
+  if (counts.extracting) summary.push(counts.extracting + " extracting");
   if (counts.pending) summary.push(counts.pending + " waiting");
   if (counts.paused) summary.push(counts.paused + " paused");
   if (counts.completed) summary.push(counts.completed + " done");
   if (counts.failed) summary.push(counts.failed + " failed");
   els.queueSummary.textContent = summary.join(" · ");
 
-  const active = counts.downloading + counts.resolving;
+  const active = counts.downloading + counts.resolving + counts.extracting;
   els.footerStatus.textContent = active > 0 ? "Working on " + active + " download" + (active === 1 ? "" : "s") : "Ready";
 }
 
@@ -668,7 +689,11 @@ function renderGameActions() {
     els.gameAddButton.textContent = "View in queue";
     els.gameAddButton.dataset.mode = "open";
     els.gameActionStatus.textContent =
-      job.status === "completed" ? "Downloaded" : "In queue \u00b7 " + label;
+      job.status === "completed"
+        ? "Downloaded"
+        : job.status === "extracting"
+          ? "Extracting archive"
+          : "In queue \u00b7 " + label;
     els.gameActionStatus.dataset.state = job.status;
     return;
   }
