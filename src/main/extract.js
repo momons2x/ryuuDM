@@ -47,7 +47,11 @@ function redact(text, password) {
   return value;
 }
 
-function runSevenZip(exe, args, { timeout = 0, password = ARCHIVE_PASSWORD } = {}) {
+function runSevenZip(
+  exe,
+  args,
+  { timeout = 0, password = ARCHIVE_PASSWORD, onProgress, onChild } = {}
+) {
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -60,6 +64,8 @@ function runSevenZip(exe, args, { timeout = 0, password = ARCHIVE_PASSWORD } = {
     const out = [];
     let outSize = 0;
     let settled = false;
+    let lastProgress = -1;
+    let progressTail = "";
 
     const timer = timeout
       ? setTimeout(() => {
@@ -75,8 +81,18 @@ function runSevenZip(exe, args, { timeout = 0, password = ARCHIVE_PASSWORD } = {
       if (outSize <= MAX_OUTPUT) out.push(chunk);
     };
 
-    child.stdout.on("data", append);
-    child.stderr.on("data", append);
+    const readProgress = (chunk) => {
+      if (!onProgress) return;
+      progressTail = (progressTail + chunk.toString("utf8")).slice(-2000);
+      const matches = [...progressTail.matchAll(/(\d{1,3})\s*%/g)];
+      if (!matches.length) return;
+      const match = matches[matches.length - 1];
+      const value = Math.min(100, Math.max(0, Number(match[1])));
+      if (value === lastProgress) return;
+      lastProgress = value;
+      progressTail = progressTail.slice(match.index + match[0].length);
+      onProgress(value);
+    };
 
     const finish = (error) => {
       if (settled) return;
@@ -89,6 +105,11 @@ function runSevenZip(exe, args, { timeout = 0, password = ARCHIVE_PASSWORD } = {
       resolve(Buffer.concat(out).toString("utf8"));
     };
 
+    child.stdout.on("data", (chunk) => {
+      append(chunk);
+      readProgress(chunk);
+    });
+    child.stderr.on("data", append);
     child.on("error", (error) => finish(error));
     child.on("close", (code) => {
       if (code === 0) {
@@ -99,6 +120,15 @@ function runSevenZip(exe, args, { timeout = 0, password = ARCHIVE_PASSWORD } = {
       const detail = redact(output.split(/\r?\n/).filter(Boolean).slice(-3).join(" "), password);
       finish(new Error("7-Zip exited with code " + code + (detail ? ": " + detail : "")));
     });
+
+    if (onChild) {
+      try {
+        onChild(child);
+      } catch (error) {
+        child.kill();
+        finish(error);
+      }
+    }
   });
 }
 
@@ -131,7 +161,13 @@ async function assertSafeEntries(exe, archivePath, password) {
   }
 }
 
-async function extractArchive({ archivePath, targetDir, password = ARCHIVE_PASSWORD }) {
+async function extractArchive({
+  archivePath,
+  targetDir,
+  password = ARCHIVE_PASSWORD,
+  onProgress,
+  onChild,
+}) {
   if (!isArchivePath(archivePath)) {
     throw new Error("Not a supported archive");
   }
@@ -145,8 +181,8 @@ async function extractArchive({ archivePath, targetDir, password = ARCHIVE_PASSW
   log.info("Extracting archive " + path.basename(archivePath));
   await runSevenZip(
     exe,
-    ["x", "-y", "-bd", "-p" + password, "-o" + targetDir, archivePath],
-    { password }
+    ["x", "-y", "-bsp1", "-p" + password, "-o" + targetDir, archivePath],
+    { password, onProgress, onChild }
   );
   log.info("Extracted archive to " + targetDir);
   return { targetDir };

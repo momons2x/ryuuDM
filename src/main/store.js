@@ -2,6 +2,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const { DEFAULT_NETWORK, normalizeNetwork } = require("./network/config");
+const {
+  preferenceDefaults,
+  normalizeConcurrency,
+  normalizeAutoExtract,
+  normalizeKeepArchives,
+  normalizeFavorites,
+  normalizeFilterPresets,
+} = require("./preferences");
 const log = require("./log");
 
 class Store {
@@ -24,10 +32,20 @@ class Store {
         "Mega",
         "Datanodes",
       ],
+      ...preferenceDefaults(),
     });
-    this.settings.network = normalizeNetwork(this.settings.network);
+    this.normalizeSettings();
     this._jobsTimer = null;
     this._pendingJobs = null;
+  }
+
+  normalizeSettings() {
+    this.settings.network = normalizeNetwork(this.settings.network);
+    this.settings.downloadConcurrency = normalizeConcurrency(this.settings.downloadConcurrency);
+    this.settings.autoExtract = normalizeAutoExtract(this.settings.autoExtract);
+    this.settings.keepArchives = normalizeKeepArchives(this.settings.keepArchives);
+    this.settings.favorites = normalizeFavorites(this.settings.favorites);
+    this.settings.filterPresets = normalizeFilterPresets(this.settings.filterPresets);
   }
 
   read(file, fallback) {
@@ -64,7 +82,7 @@ class Store {
 
   updateSettings(patch) {
     this.settings = { ...this.settings, ...patch };
-    this.settings.network = normalizeNetwork(this.settings.network);
+    this.normalizeSettings();
     this.write(this.settingsPath, this.settings);
     return this.settings;
   }
@@ -114,6 +132,7 @@ class Store {
       filePath: job.filePath,
       error: job.error,
       extractDir: job.extractDir || null,
+      extractProgress: Number.isFinite(job.extractProgress) ? job.extractProgress : null,
       extractWarning: job.extractWarning || null,
       pendingExtraction: Boolean(job.pendingExtraction),
       sizeText: job.sizeText,

@@ -6,6 +6,10 @@ const state = {
   view: "home",
   theme: "light",
   netNoticeDismissed: false,
+  queue: {
+    filter: "all",
+    query: "",
+  },
   home: {
     loaded: false,
     loading: false,
@@ -28,11 +32,17 @@ const state = {
     ticket: 0,
     lastRequest: null,
     adding: new Set(),
+    favoriteSaving: new Set(),
+    mode: "catalog",
+    favoriteQuery: "",
+    favoriteSort: "updated",
     categories: [],
     tags: [],
     tagMatch: "all",
     minViews: 0,
     emptyAction: "none",
+    favoriteEmptyAction: "none",
+    presetSaving: false,
   },
   tagsSearch: {
     results: [],
@@ -68,6 +78,12 @@ const els = {
   addError: document.getElementById("add-error"),
   jobList: document.getElementById("job-list"),
   queueEmpty: document.getElementById("queue-empty"),
+  queueNoMatch: document.getElementById("queue-no-match"),
+  queueReset: document.getElementById("queue-reset"),
+  queueSearch: document.getElementById("queue-search"),
+  queuePauseAll: document.getElementById("queue-pause-all"),
+  queueResumeAll: document.getElementById("queue-resume-all"),
+  queueClearFinished: document.getElementById("queue-clear-finished"),
   queueSummary: document.getElementById("queue-summary"),
   footerStatus: document.getElementById("footer-status"),
   footerVersion: document.getElementById("footer-version"),
@@ -77,6 +93,10 @@ const els = {
   settingsDialog: document.getElementById("settings-dialog"),
   openSettings: document.getElementById("open-settings"),
   themeToggle: document.getElementById("theme-toggle"),
+  downloadConcurrency: document.getElementById("download-concurrency"),
+  autoExtract: document.getElementById("auto-extract"),
+  keepArchives: document.getElementById("keep-archives"),
+  downloadSettingsError: document.getElementById("download-settings-error"),
   networkMode: document.getElementById("network-mode"),
   networkModeHelp: document.getElementById("network-mode-help"),
   customProxyField: document.getElementById("custom-proxy-field"),
@@ -90,6 +110,16 @@ const els = {
   welcomeDialog: document.getElementById("welcome-dialog"),
   welcomeDir: document.getElementById("welcome-dir"),
   welcomeChoose: document.getElementById("welcome-choose"),
+  welcomeConcurrency: document.getElementById("welcome-concurrency"),
+  welcomeAutoExtract: document.getElementById("welcome-auto-extract"),
+  welcomeKeepArchives: document.getElementById("welcome-keep-archives"),
+  welcomeTheme: document.getElementById("welcome-theme"),
+  welcomeNetworkMode: document.getElementById("welcome-network-mode"),
+  welcomeNetworkHelp: document.getElementById("welcome-network-help"),
+  welcomeProxyField: document.getElementById("welcome-proxy-field"),
+  welcomeProxyUrl: document.getElementById("welcome-proxy-url"),
+  welcomeProxyDownloads: document.getElementById("welcome-proxy-downloads"),
+  welcomeError: document.getElementById("welcome-error"),
   welcomeStart: document.getElementById("welcome-start"),
   downloadDir: document.getElementById("download-dir"),
   chooseDir: document.getElementById("choose-dir"),
@@ -110,6 +140,10 @@ const els = {
   gameDetailTags: document.getElementById("game-detail-tags"),
   gameDetailDeveloper: document.getElementById("game-detail-developer"),
   gameAddButton: document.getElementById("game-add-button"),
+  gameFavoriteButton: document.getElementById("game-favorite-button"),
+  gameOpenPage: document.getElementById("game-open-page"),
+  gameCopyTitle: document.getElementById("game-copy-title"),
+  gameDetailNote: document.getElementById("game-detail-note"),
   gameActionStatus: document.getElementById("game-action-status"),
   gameActionError: document.getElementById("game-action-error"),
   gameLoadStatus: document.getElementById("game-load-status"),
@@ -147,6 +181,13 @@ const els = {
   resultCount: document.getElementById("result-count"),
   resultsCaption: document.getElementById("results-caption"),
   resultsHeading: document.getElementById("results-heading"),
+  favoritesMode: document.getElementById("favorites-mode"),
+  presetName: document.getElementById("preset-name"),
+  presetSave: document.getElementById("preset-save"),
+  presetStatus: document.getElementById("preset-status"),
+  presetError: document.getElementById("preset-error"),
+  presetEmpty: document.getElementById("preset-empty"),
+  presetList: document.getElementById("preset-list"),
   filtersOpen: document.getElementById("filters-open"),
   filtersCount: document.getElementById("filters-count"),
   filtersClose: document.getElementById("filters-close"),
@@ -360,22 +401,33 @@ function updateRow(el, job) {
 
   const total = Number.isFinite(job.total) && job.total > 0 ? job.total : null;
   const received = Number(job.received) || 0;
+  const extracting = job.status === "extracting";
+  const extractPercent =
+    extracting && Number.isFinite(job.extractProgress)
+      ? Math.max(0, Math.min(100, Number(job.extractProgress)))
+      : null;
   const progress =
-    job.status === "completed" || job.status === "extracting"
+    job.status === "completed"
       ? 100
-      : Math.max(0, Math.min(100, Number(job.progress) || 0));
+      : extracting
+        ? extractPercent || 0
+        : Math.max(0, Math.min(100, Number(job.progress) || 0));
   const downloading = job.status === "downloading";
 
   parts.track.setAttribute("aria-valuenow", String(progress));
-  if (total) {
+  if (extracting && extractPercent !== null) {
+    parts.track.setAttribute("aria-valuetext", Math.round(extractPercent) + "%");
+  } else if (total) {
     parts.track.setAttribute("aria-valuetext", progress + "%");
-  } else if (downloading) {
-    parts.track.setAttribute("aria-valuetext", "Downloading, size not reported");
+  } else if (extracting || downloading) {
+    parts.track.setAttribute("aria-valuetext", "Working, size not reported");
   } else {
     parts.track.setAttribute("aria-valuetext", label);
   }
 
-  if (downloading && !total) {
+  const indeterminate =
+    (downloading && !total) || (extracting && extractPercent === null);
+  if (indeterminate) {
     parts.fill.classList.add("indeterminate");
     parts.fill.style.width = "";
   } else {
@@ -397,10 +449,10 @@ function updateRow(el, job) {
     parts.progressText.textContent = partsText.join(" · ");
   } else if (job.status === "resolving") {
     parts.progressText.textContent = "Reading the page and mirror links";
-  } else if (job.status === "extracting") {
-    parts.progressText.textContent = job.filename
-      ? "Extracting " + job.filename
-      : "Extracting archive";
+  } else if (extracting) {
+    const base = job.filename ? "Extracting " + job.filename : "Extracting archive";
+    parts.progressText.textContent =
+      extractPercent === null ? base : base + " · " + Math.round(extractPercent) + "%";
   } else if (job.status === "completed") {
     parts.progressText.textContent = job.filename
       ? "Saved " + job.filename
@@ -408,7 +460,9 @@ function updateRow(el, job) {
   } else if (job.status === "paused") {
     parts.progressText.textContent = total
       ? formatBytes(received) + " of " + formatBytes(total) + " paused"
-      : "Paused";
+      : job.pendingExtraction
+        ? "Extraction stopped"
+        : "Paused";
   } else if (job.status === "pending") {
     parts.progressText.textContent = "Waiting for its turn";
   } else {
@@ -429,40 +483,83 @@ function updateRow(el, job) {
     job.status === "extracting";
   const paused = job.status === "paused";
   parts.pause.hidden = !(busy || paused);
-  parts.pause.textContent = paused ? "Resume" : "Pause";
+  parts.pause.textContent = paused ? "Resume" : extracting ? "Stop" : "Pause";
   parts.pause.disabled = false;
 
   parts.retry.hidden = !["failed", "unsupported", "completed"].includes(job.status);
+  parts.retry.textContent = job.extractWarning ? "Retry extract" : "Retry";
   parts.folder.hidden = job.status !== "completed";
   parts.remove.disabled = false;
 }
 
+const QUEUE_FILTERS = {
+  all: () => true,
+  active: (job) =>
+    ["pending", "resolving", "downloading", "extracting"].includes(job.status),
+  paused: (job) => job.status === "paused",
+  done: (job) => job.status === "completed",
+  failed: (job) => job.status === "failed" || job.status === "unsupported",
+};
+
+function queueJobMatches(job) {
+  const filter = QUEUE_FILTERS[state.queue.filter] || QUEUE_FILTERS.all;
+  if (!filter(job)) return false;
+  const query = state.queue.query.trim().toLowerCase();
+  if (!query) return true;
+  const text = [job.title, job.filename, job.host, job.input]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return text.includes(query);
+}
+
+function syncQueueControls(jobs) {
+  for (const button of document.querySelectorAll("[data-queue-filter]")) {
+    const active = button.dataset.queueFilter === state.queue.filter;
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+  els.queuePauseAll.disabled = !jobs.some((job) =>
+    ["pending", "resolving", "downloading", "extracting"].includes(job.status)
+  );
+  els.queueResumeAll.disabled = !jobs.some((job) => job.status === "paused");
+  els.queueClearFinished.disabled = !jobs.some((job) =>
+    ["completed", "failed", "unsupported"].includes(job.status)
+  );
+}
+
 function renderJobs() {
   const jobs = state.jobs;
-  els.queueEmpty.hidden = jobs.length > 0;
+  const visible = jobs.filter(queueJobMatches);
+  const jobIds = new Set(jobs.map((job) => job.id));
+  const visibleIds = new Set(visible.map((job) => job.id));
 
-  const seen = new Set();
-  jobs.forEach((job, index) => {
+  els.queueEmpty.hidden = jobs.length > 0;
+  els.queueNoMatch.hidden = jobs.length === 0 || visible.length > 0;
+
+  for (const [id, el] of rows) {
+    if (!jobIds.has(id)) {
+      el.remove();
+      rows.delete(id);
+    } else if (!visibleIds.has(id)) {
+      el.hidden = true;
+      if (el.parentNode) el.remove();
+    }
+  }
+
+  visible.forEach((job, index) => {
     let el = rows.get(job.id);
     if (!el) {
       el = buildRow();
       el.dataset.id = job.id;
       rows.set(job.id, el);
     }
+    el.hidden = false;
     updateRow(el, job);
     const current = els.jobList.children[index];
     if (current !== el) {
       els.jobList.insertBefore(el, current || null);
     }
-    seen.add(job.id);
   });
-
-  for (const [id, el] of rows) {
-    if (!seen.has(id)) {
-      el.remove();
-      rows.delete(id);
-    }
-  }
 
   const counts = {
     downloading: 0,
@@ -485,6 +582,7 @@ function renderJobs() {
   if (counts.completed) summary.push(counts.completed + " done");
   if (counts.failed) summary.push(counts.failed + " failed");
   els.queueSummary.textContent = summary.join(" · ");
+  syncQueueControls(jobs);
 
   const active = counts.downloading + counts.resolving + counts.extracting;
   els.footerStatus.textContent = active > 0 ? "Working on " + active + " download" + (active === 1 ? "" : "s") : "Ready";
@@ -503,6 +601,125 @@ function normalizeGameUrl(value) {
 function jobForUrl(url) {
   const target = normalizeGameUrl(url);
   return state.jobs.find((job) => normalizeGameUrl(job.input) === target);
+}
+
+function favoriteList() {
+  const list = state.settings && state.settings.favorites;
+  return Array.isArray(list) ? list : [];
+}
+
+function favoriteForUrl(url) {
+  const target = normalizeGameUrl(url);
+  if (!target) return null;
+  return favoriteList().find((entry) => normalizeGameUrl(entry.url) === target) || null;
+}
+
+function favoriteFromItem(item, details) {
+  const info = details && typeof details === "object" ? details : {};
+  const postId = Number(item.postId) || Number(info.id) || 0;
+  return {
+    url: item.url,
+    postId: postId > 0 ? Math.round(postId) : 0,
+    title: String(info.title || item.title || "Game").trim().slice(0, 300),
+    image: String(info.cover || item.image || "").trim().slice(0, 1000),
+    languages: Array.isArray(item.languages) ? [...item.languages] : [],
+    updatedAt: String(item.updatedAt || "").trim(),
+    updatedLabel: String(item.updatedLabel || "").trim(),
+    views: Math.max(0, Number(item.views) || 0),
+    addedAt: Date.now(),
+  };
+}
+
+function setGameNote(message, stateName) {
+  els.gameDetailNote.textContent = message || "";
+  if (stateName) els.gameDetailNote.dataset.state = stateName;
+  else els.gameDetailNote.removeAttribute("data-state");
+}
+
+function syncFavoriteButtons() {
+  for (const button of document.querySelectorAll(".game-favorite")) {
+    const url = button.dataset.url;
+    if (!url) continue;
+    const key = normalizeGameUrl(url);
+    const saved = Boolean(favoriteForUrl(url));
+    const saving = state.library.favoriteSaving.has(key);
+    button.disabled = saving;
+    button.textContent = saving ? "Saving..." : saved ? "Saved" : "Save";
+    button.setAttribute("aria-pressed", saved ? "true" : "false");
+    button.setAttribute(
+      "aria-label",
+      (saved ? "Remove " : "Save ") + (button.dataset.title || "game") +
+        (saved ? " from favorites" : " to favorites")
+    );
+  }
+}
+
+function renderGameFavorite() {
+  const game = state.game;
+  if (!game.item) {
+    els.gameFavoriteButton.disabled = true;
+    els.gameFavoriteButton.textContent = "Save";
+    els.gameFavoriteButton.setAttribute("aria-pressed", "false");
+    return;
+  }
+  const key = normalizeGameUrl(game.url);
+  const saved = Boolean(favoriteForUrl(game.url));
+  const saving = state.library.favoriteSaving.has(key);
+  els.gameFavoriteButton.disabled = saving;
+  els.gameFavoriteButton.textContent = saving ? "Saving..." : saved ? "Saved" : "Save";
+  els.gameFavoriteButton.setAttribute("aria-pressed", saved ? "true" : "false");
+  els.gameFavoriteButton.setAttribute(
+    "aria-label",
+    saved ? "Remove this game from favorites" : "Save this game to favorites"
+  );
+}
+
+async function toggleFavorite(item, details) {
+  if (!item || !item.url) return;
+  const key = normalizeGameUrl(item.url);
+  if (!key || state.library.favoriteSaving.has(key)) return;
+
+  const list = favoriteList();
+  const existing = list.some((entry) => normalizeGameUrl(entry.url) === key);
+  let next;
+  if (existing) {
+    next = list.filter((entry) => normalizeGameUrl(entry.url) !== key);
+  } else {
+    if (list.length >= 500) {
+      const message = "You can save up to 500 games.";
+      if (state.view === "game") setGameNote(message, "error");
+      else els.footerStatus.textContent = message;
+      return;
+    }
+    next = [favoriteFromItem(item, details), ...list];
+  }
+
+  state.library.favoriteSaving.add(key);
+  syncFavoriteButtons();
+  renderGameFavorite();
+
+  try {
+    state.settings = await api.updateSettings({ favorites: next });
+    if (state.library.mode === "favorites") renderFavoritesMode();
+    if (state.view === "game") {
+      setGameNote(existing ? "Removed from favorites." : "Saved to favorites.", "ok");
+    } else {
+      els.footerStatus.textContent = existing
+        ? "Removed from favorites."
+        : "Saved to favorites.";
+    }
+  } catch (error) {
+    const message = cleanErrorMessage(
+      error && error.message,
+      "Could not save favorites."
+    );
+    if (state.view === "game") setGameNote(message, "error");
+    else els.footerStatus.textContent = message;
+  } finally {
+    state.library.favoriteSaving.delete(key);
+    syncFavoriteButtons();
+    renderGameFavorite();
+  }
 }
 
 function formatGameDate(iso, fallback) {
@@ -583,8 +800,22 @@ function renderGameTags(details) {
   els.gameDetailTags.textContent = "";
   for (const tag of tags) {
     const li = document.createElement("li");
-    li.className = "game-detail-tag";
-    li.textContent = tag.name;
+    const id = Number(tag.id);
+    if (Number.isInteger(id) && id > 0 && tag.name) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "game-detail-tag";
+      button.dataset.tagId = String(id);
+      button.dataset.tagName = tag.name;
+      button.setAttribute("aria-label", "Browse games tagged " + tag.name);
+      button.textContent = tag.name;
+      li.appendChild(button);
+    } else {
+      const label = document.createElement("span");
+      label.className = "game-detail-tag";
+      label.textContent = tag.name;
+      li.appendChild(label);
+    }
     els.gameDetailTags.appendChild(li);
   }
   els.gameDetailTagsWrap.hidden = tags.length === 0;
@@ -756,6 +987,7 @@ function renderGameContent() {
     : "";
 
   renderGameActions();
+  renderGameFavorite();
 }
 
 function clearGameActionError() {
@@ -832,6 +1064,7 @@ function openGame(item, link) {
   };
 
   clearGameActionError();
+  setGameNote("");
   setView("game", { focus: false });
   renderGameContent();
   els.appMain.scrollTop = 0;
@@ -981,6 +1214,8 @@ function syncAddButtons() {
       button.setAttribute("aria-label", "Add " + title + " to the queue");
     }
   }
+  syncFavoriteButtons();
+  if (state.view === "game") renderGameFavorite();
 }
 
 function createGameCard(item) {
@@ -1008,6 +1243,12 @@ function createGameCard(item) {
   const add = node.querySelector(".game-add");
   add.dataset.url = item.url;
   add.dataset.title = item.title;
+
+  const favorite = node.querySelector(".game-favorite");
+  if (favorite) {
+    favorite.dataset.url = item.url;
+    favorite.dataset.title = item.title;
+  }
 
   const link = node.querySelector(".game-link");
   link.href = item.url;
@@ -1142,9 +1383,135 @@ function syncFilterControls() {
   );
 }
 
+function favoriteItems() {
+  return favoriteList().map((entry) => ({
+    url: entry.url,
+    title: entry.title || "Game",
+    image: entry.image || "",
+    languages: Array.isArray(entry.languages) ? entry.languages : [],
+    postId: entry.postId || 0,
+    updatedAt: entry.updatedAt || "",
+    updatedLabel: entry.updatedLabel || "",
+    views: Number(entry.views) || 0,
+    addedAt: Number(entry.addedAt) || 0,
+  }));
+}
+
+function favoriteTime(value) {
+  const time = Date.parse(String(value || ""));
+  return Number.isFinite(time) ? time : 0;
+}
+
+function syncLibraryModeUI() {
+  const favorites = state.library.mode === "favorites";
+  els.viewLibrary.classList.toggle("favorites-mode-active", favorites);
+  els.favoritesMode.setAttribute("aria-pressed", favorites ? "true" : "false");
+  els.favoritesMode.textContent = favorites ? "All games" : "Favorites";
+  els.filtersOpen.hidden = favorites;
+  if (favorites) {
+    els.viewLibrary.classList.remove("filters-open");
+    els.filtersOpen.setAttribute("aria-expanded", "false");
+  }
+  els.gameQuery.placeholder = favorites
+    ? "Search saved titles"
+    : "Game title, RJ code, or keywords";
+  const newest = els.gameSort.querySelector('option[value="newest"]');
+  const popular = els.gameSort.querySelector('option[value="popular7"]');
+  if (newest) newest.textContent = favorites ? "Recently saved" : "Newest";
+  if (popular) popular.textContent = favorites ? "Most viewed" : "7 Days Popular";
+}
+
+function renderFavoritesMode() {
+  const library = state.library;
+  const query = els.gameQuery.value.trim();
+  const sort = els.gameSort.value;
+  library.favoriteQuery = query;
+  library.favoriteSort = sort;
+
+  const all = favoriteItems();
+  const needle = query.toLowerCase();
+  const visible = all.filter((item) => {
+    if (!needle) return true;
+    return (
+      item.title.toLowerCase().includes(needle) ||
+      String(item.postId).includes(needle.replace(/^rj/i, ""))
+    );
+  });
+
+  visible.sort((a, b) => {
+    let delta = 0;
+    if (sort === "newest") delta = b.addedAt - a.addedAt;
+    else if (sort === "views" || sort === "popular7") delta = b.views - a.views;
+    else delta = favoriteTime(b.updatedAt) - favoriteTime(a.updatedAt);
+    if (delta !== 0) return delta;
+    return a.title.localeCompare(b.title);
+  });
+
+  library.items = [];
+  library.byUrl.clear();
+  els.gameGrid.textContent = "";
+  library.total = visible.length;
+  library.totalPages = 1;
+  library.page = 1;
+  library.hasMore = false;
+  library.loading = false;
+  library.failed = false;
+  setLibraryBusy(false);
+  clearGameError();
+  els.gameRetry.hidden = true;
+  els.gameMore.hidden = true;
+  els.gameStatus.textContent = "";
+
+  renderGameItems(visible, false);
+
+  els.resultCount.textContent = formatCount(visible.length);
+  els.resultsCaption.textContent = query
+    ? "Saved games \u00b7 Local search"
+    : "Saved games \u00b7 Local search and sort";
+
+  const empty = visible.length === 0;
+  els.gameEmpty.hidden = !empty;
+  if (empty) {
+    if (all.length === 0) {
+      els.gameEmptyTitle.textContent = "No saved games yet";
+      els.gameEmptyBody.textContent =
+        "Use Save on a game card or game page to keep it here.";
+      els.gameClear.hidden = true;
+      library.emptyAction = "none";
+    } else {
+      els.gameEmptyTitle.textContent = "No saved games match this search";
+      els.gameEmptyBody.textContent = "Try a shorter title.";
+      els.gameClear.textContent = "Clear search";
+      els.gameClear.hidden = false;
+      library.emptyAction = "favoriteQuery";
+    }
+  }
+}
+
+function enterFavoritesMode() {
+  const library = state.library;
+  library.mode = "favorites";
+  library.ticket += 1;
+  els.gameQuery.value = library.favoriteQuery;
+  els.gameSort.value = library.favoriteSort;
+  syncLibraryModeUI();
+  setView("library", { focus: true, autoLoad: false });
+  renderFavoritesMode();
+}
+
+function exitFavoritesMode() {
+  const library = state.library;
+  library.mode = "catalog";
+  els.gameQuery.value = library.query;
+  els.gameSort.value = library.sort;
+  syncLibraryModeUI();
+  loadLibrary({ reset: true });
+}
+
 function openLibrary(patch = {}) {
   const library = state.library;
 
+  library.mode = "catalog";
   if ("query" in patch) library.query = String(patch.query || "");
   if ("sort" in patch) library.sort = String(patch.sort || "updated");
   if ("categories" in patch) {
@@ -1168,9 +1535,204 @@ function openLibrary(patch = {}) {
 
   els.gameQuery.value = library.query;
   els.gameSort.value = library.sort;
+  syncLibraryModeUI();
   syncFilterControls();
   setView("library", { focus: true, autoLoad: false });
   loadLibrary({ reset: true });
+}
+
+const CATEGORY_NAMES = {
+  123: "Japanese",
+  903: "English",
+  22377: "Machine Translation",
+};
+
+const SORT_NAMES = {
+  updated: "Recently Updated",
+  newest: "Newest",
+  views: "Most Viewed",
+  popular7: "7 Days Popular",
+};
+
+function presetList() {
+  const list = state.settings && state.settings.filterPresets;
+  return Array.isArray(list) ? list : [];
+}
+
+function clearPresetError() {
+  els.presetError.hidden = true;
+  els.presetError.textContent = "";
+}
+
+function showPresetError(message) {
+  els.presetError.hidden = false;
+  els.presetError.textContent = cleanErrorMessage(
+    message,
+    "Could not save the filter setup."
+  );
+}
+
+function setPresetStatus(message) {
+  els.presetStatus.textContent = message || "";
+}
+
+function presetSummary(preset) {
+  const parts = [];
+  if (preset.query) parts.push('Search "' + preset.query + '"');
+  if (Array.isArray(preset.categories) && preset.categories.length) {
+    parts.push(
+      preset.categories
+        .map((id) => CATEGORY_NAMES[id] || "Language " + id)
+        .join(" + ")
+    );
+  }
+  if (Array.isArray(preset.tags) && preset.tags.length) {
+    const names = preset.tags.map((tag) => tag.name).filter(Boolean);
+    if (names.length) {
+      parts.push(
+        (preset.tagMatch === "any" ? "Any tag: " : "All tags: ") +
+          names.slice(0, 3).join(", ") +
+          (names.length > 3 ? " +" + (names.length - 3) : "")
+      );
+    }
+  }
+  if (Number(preset.minViews) > 0) {
+    parts.push(formatCount(Number(preset.minViews)) + "+ views");
+  }
+  parts.push(SORT_NAMES[preset.sort] || "Recently Updated");
+  return parts.join(" \u00b7 ");
+}
+
+function renderPresetList() {
+  const presets = presetList();
+  els.presetList.textContent = "";
+  els.presetEmpty.hidden = presets.length > 0;
+
+  for (const preset of presets) {
+    const li = document.createElement("li");
+    li.className = "preset-item";
+
+    const main = document.createElement("div");
+    main.className = "preset-main";
+
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "preset-apply";
+    apply.dataset.presetId = preset.id;
+    apply.setAttribute("aria-label", "Apply saved filter " + preset.name);
+    apply.textContent = preset.name;
+
+    const summary = document.createElement("p");
+    summary.className = "preset-summary";
+    summary.textContent = presetSummary(preset);
+    main.append(apply, summary);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-small preset-delete";
+    remove.dataset.presetId = preset.id;
+    remove.setAttribute("aria-label", "Delete saved filter " + preset.name);
+    remove.textContent = "Delete";
+
+    li.append(main, remove);
+    els.presetList.appendChild(li);
+  }
+
+  els.presetSave.disabled = state.library.presetSaving;
+}
+
+async function savePresetFromUI() {
+  const library = state.library;
+  if (library.mode === "favorites") {
+    showPresetError("Return to all games before saving filters.");
+    return;
+  }
+  if (library.presetSaving) return;
+
+  const name = els.presetName.value.trim().slice(0, 60);
+  if (!name) {
+    showPresetError("Name this filter setup first.");
+    els.presetName.focus();
+    return;
+  }
+
+  const current = presetList();
+  const existing = current.find(
+    (preset) => String(preset.name).toLowerCase() === name.toLowerCase()
+  );
+  if (!existing && current.length >= 50) {
+    showPresetError("You can keep up to 50 saved filters. Delete one first.");
+    return;
+  }
+
+  const preset = {
+    id: existing ? existing.id : "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    name,
+    query: library.query,
+    sort: library.sort,
+    categories: [...library.categories],
+    tags: library.tags.map((tag) => ({ id: tag.id, name: tag.name })),
+    tagMatch: library.tagMatch,
+    minViews: library.minViews,
+    createdAt: existing ? existing.createdAt || Date.now() : Date.now(),
+  };
+  const next = [preset, ...current.filter((entry) => entry.id !== preset.id)];
+
+  library.presetSaving = true;
+  els.presetSave.disabled = true;
+  clearPresetError();
+  setPresetStatus("");
+  try {
+    state.settings = await api.updateSettings({ filterPresets: next });
+    els.presetName.value = "";
+    renderPresetList();
+    setPresetStatus(existing ? "Updated this saved filter." : "Saved this filter setup.");
+  } catch (error) {
+    showPresetError(error && error.message);
+  } finally {
+    library.presetSaving = false;
+    els.presetSave.disabled = false;
+  }
+}
+
+function applyPreset(id) {
+  const preset = presetList().find((entry) => entry.id === id);
+  if (!preset) {
+    renderPresetList();
+    return;
+  }
+  clearPresetError();
+  setPresetStatus("");
+  openLibrary({
+    query: preset.query || "",
+    sort: preset.sort || "updated",
+    categories: Array.isArray(preset.categories) ? preset.categories : [],
+    tags: Array.isArray(preset.tags) ? preset.tags : [],
+    tagMatch: preset.tagMatch === "any" ? "any" : "all",
+    minViews: Number(preset.minViews) || 0,
+  });
+}
+
+async function deletePreset(id) {
+  if (state.library.presetSaving) return;
+  const entry = presetList().find((preset) => preset.id === id);
+  if (!entry) return;
+
+  state.library.presetSaving = true;
+  els.presetSave.disabled = true;
+  clearPresetError();
+  setPresetStatus("");
+  try {
+    const next = presetList().filter((preset) => preset.id !== id);
+    state.settings = await api.updateSettings({ filterPresets: next });
+    renderPresetList();
+    setPresetStatus("Deleted " + entry.name + ".");
+  } catch (error) {
+    showPresetError(error && error.message);
+  } finally {
+    state.library.presetSaving = false;
+    els.presetSave.disabled = false;
+  }
 }
 
 function renderQuickPaths() {
@@ -1197,6 +1759,10 @@ function renderQuickPaths() {
 
 async function loadLibrary({ reset = false, append = false, page } = {}) {
   const library = state.library;
+  if (library.mode === "favorites") {
+    renderFavoritesMode();
+    return;
+  }
   const useInput = reset || !append;
   const query = useInput ? els.gameQuery.value.trim() : library.query;
   const sort = useInput ? els.gameSort.value : library.sort;
@@ -1877,7 +2443,10 @@ function setView(name, { focus = true, autoLoad = true } = {}) {
   } else if (name === "library") {
     els.viewLibrary.classList.remove("filters-open");
     els.filtersOpen.setAttribute("aria-expanded", "false");
-    if (autoLoad && !state.library.loaded && !state.library.loading) {
+    if (state.library.mode === "favorites") {
+      syncLibraryModeUI();
+      renderFavoritesMode();
+    } else if (autoLoad && !state.library.loaded && !state.library.loading) {
       loadLibrary({ reset: true });
     }
     if (focus) els.gameQuery.focus();
@@ -2101,14 +2670,60 @@ async function testNetworkConnection() {
   }
 }
 
+function clearDownloadSettingsError() {
+  els.downloadSettingsError.hidden = true;
+  els.downloadSettingsError.textContent = "";
+}
+
+function showDownloadSettingsError(message) {
+  els.downloadSettingsError.hidden = false;
+  els.downloadSettingsError.textContent = cleanErrorMessage(
+    message,
+    "Could not save the download settings."
+  );
+}
+
+function updateDownloadSettingsUI() {
+  els.keepArchives.disabled = !els.autoExtract.checked;
+}
+
+function renderDownloadSettings() {
+  const settings = state.settings || {};
+  const concurrency = Math.max(1, Math.min(5, Number(settings.downloadConcurrency) || 2));
+  els.downloadConcurrency.value = String(concurrency);
+  els.autoExtract.checked = settings.autoExtract !== false;
+  els.keepArchives.checked = Boolean(settings.keepArchives);
+  updateDownloadSettingsUI();
+  clearDownloadSettingsError();
+}
+
+async function saveDownloadSettingsFromUI() {
+  const patch = {
+    downloadConcurrency: Math.max(1, Math.min(5, Number(els.downloadConcurrency.value) || 2)),
+    autoExtract: els.autoExtract.checked,
+    keepArchives: els.keepArchives.checked,
+  };
+  clearDownloadSettingsError();
+  updateDownloadSettingsUI();
+  try {
+    state.settings = await api.updateSettings(patch);
+  } catch (error) {
+    renderDownloadSettings();
+    showDownloadSettingsError(error && error.message);
+  }
+}
+
 async function loadSettings() {
   state.settings = await api.getSettings();
   applyTheme(state.settings.theme);
   els.downloadDir.value = state.settings.downloadDir || "";
+  renderDownloadSettings();
   renderNetworkSettings();
   renderPriority();
   renderBlacklistChips();
   renderBlacklistResults();
+  renderPresetList();
+  syncLibraryModeUI();
 }
 
 async function openSettings() {
@@ -2116,8 +2731,51 @@ async function openSettings() {
   els.settingsDialog.showModal();
 }
 
+function clearWelcomeError() {
+  els.welcomeError.hidden = true;
+  els.welcomeError.textContent = "";
+}
+
+function showWelcomeError(message) {
+  els.welcomeError.hidden = false;
+  els.welcomeError.textContent = cleanErrorMessage(
+    message,
+    "Could not finish setup."
+  );
+}
+
+function updateWelcomeDownloadUI() {
+  els.welcomeKeepArchives.disabled = !els.welcomeAutoExtract.checked;
+}
+
+function updateWelcomeNetworkUI() {
+  const mode = els.welcomeNetworkMode.value;
+  els.welcomeNetworkHelp.textContent = NETWORK_MODE_HELP[mode] || NETWORK_MODE_HELP.direct;
+  els.welcomeProxyField.hidden = mode !== "custom-proxy";
+  els.welcomeProxyDownloads.disabled = mode === "direct";
+}
+
 async function openWelcome() {
-  els.welcomeDir.value = (state.settings && state.settings.downloadDir) || "";
+  const settings = state.settings || {};
+  els.welcomeDir.value = settings.downloadDir || "";
+  els.welcomeConcurrency.value = String(
+    Math.max(1, Math.min(5, Number(settings.downloadConcurrency) || 2))
+  );
+  els.welcomeAutoExtract.checked = settings.autoExtract !== false;
+  els.welcomeKeepArchives.checked = Boolean(settings.keepArchives);
+  updateWelcomeDownloadUI();
+  els.welcomeTheme.value = settings.theme === "dark" ? "dark" : "light";
+
+  const network = settings.network || {};
+  els.welcomeNetworkMode.value = ["direct", "builtin-bypass", "custom-proxy"].includes(
+    network.mode
+  )
+    ? network.mode
+    : "builtin-bypass";
+  els.welcomeProxyUrl.value = network.customProxyUrl || "";
+  els.welcomeProxyDownloads.checked = Boolean(network.proxyDownloads);
+  updateWelcomeNetworkUI();
+  clearWelcomeError();
   hideNetNotice();
   els.welcomeDialog.showModal();
 }
@@ -2131,6 +2789,52 @@ async function markWelcomeSeen() {
       error && error.message,
       "Could not save settings."
     );
+  }
+}
+
+async function finishWelcome() {
+  if (els.welcomeStart.disabled) return;
+  clearWelcomeError();
+
+  const mode = els.welcomeNetworkMode.value;
+  const proxyUrl = els.welcomeProxyUrl.value.trim();
+  if (mode === "custom-proxy" && !isProxyAddress(proxyUrl)) {
+    showWelcomeError("Enter an http:// or socks5h:// proxy address.");
+    els.welcomeProxyUrl.focus();
+    return;
+  }
+
+  const currentNetwork = (state.settings && state.settings.network) || {};
+  const patch = {
+    hasSeenWelcome: true,
+    downloadConcurrency: Math.max(1, Math.min(5, Number(els.welcomeConcurrency.value) || 2)),
+    autoExtract: els.welcomeAutoExtract.checked,
+    keepArchives: els.welcomeKeepArchives.checked,
+    theme: els.welcomeTheme.value === "dark" ? "dark" : "light",
+    network: {
+      mode,
+      customProxyUrl: proxyUrl,
+      dohProvider: currentNetwork.dohProvider || "https://1.1.1.1/dns-query",
+      proxyDownloads: els.welcomeProxyDownloads.checked,
+    },
+  };
+  const dir = els.welcomeDir.value.trim();
+  if (dir) patch.downloadDir = dir;
+
+  els.welcomeStart.disabled = true;
+  els.welcomeStart.textContent = "Saving\u2026";
+  try {
+    state.settings = await api.updateSettings(patch);
+    applyTheme(state.settings.theme);
+    renderDownloadSettings();
+    renderNetworkSettings();
+    els.welcomeDialog.close();
+    els.footerStatus.textContent = "Setup saved. Ready when you are.";
+  } catch (error) {
+    showWelcomeError(error && error.message);
+  } finally {
+    els.welcomeStart.disabled = false;
+    els.welcomeStart.textContent = "Start browsing";
   }
 }
 
@@ -2163,6 +2867,150 @@ els.jobList.addEventListener("click", async (event) => {
   }
 });
 
+async function runQueueAction(run, fallback) {
+  try {
+    await run();
+  } catch (error) {
+    els.footerStatus.textContent = cleanErrorMessage(
+      error && error.message,
+      fallback
+    );
+  }
+}
+
+for (const button of document.querySelectorAll("[data-queue-filter]")) {
+  button.addEventListener("click", () => {
+    state.queue.filter = button.dataset.queueFilter;
+    renderJobs();
+  });
+}
+
+els.queueSearch.addEventListener("input", () => {
+  state.queue.query = els.queueSearch.value;
+  renderJobs();
+});
+
+els.queueReset.addEventListener("click", () => {
+  state.queue.filter = "all";
+  state.queue.query = "";
+  els.queueSearch.value = "";
+  renderJobs();
+  els.queueSearch.focus();
+});
+
+els.queuePauseAll.addEventListener("click", () =>
+  runQueueAction(() => api.pauseAllJobs(), "Could not pause the queue.")
+);
+els.queueResumeAll.addEventListener("click", () =>
+  runQueueAction(() => api.resumeAllJobs(), "Could not resume the queue.")
+);
+els.queueClearFinished.addEventListener("click", () =>
+  runQueueAction(() => api.clearFinishedJobs(), "Could not clear finished downloads.")
+);
+
+els.favoritesMode.addEventListener("click", () => {
+  if (state.library.mode === "favorites") exitFavoritesMode();
+  else enterFavoritesMode();
+});
+
+els.gameDetailTags.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-tag-id]");
+  if (!button) return;
+  const id = Number(button.dataset.tagId);
+  if (!id) return;
+  openLibrary({
+    query: "",
+    sort: "updated",
+    categories: [],
+    tags: [{ id, name: button.dataset.tagName || "" }],
+    tagMatch: "all",
+    minViews: 0,
+  });
+});
+
+els.gameFavoriteButton.addEventListener("click", () => {
+  if (!state.game.item) return;
+  toggleFavorite(state.game.item, state.game.details);
+});
+
+els.gameOpenPage.addEventListener("click", async () => {
+  const game = state.game;
+  const url = (game.item && game.item.url) || game.url;
+  if (!url) return;
+  try {
+    await api.openExternal(url);
+    setGameNote("Opened the game page in your browser.", "ok");
+  } catch (error) {
+    setGameNote(
+      cleanErrorMessage(error && error.message, "Could not open the game page."),
+      "error"
+    );
+  }
+});
+
+els.gameCopyTitle.addEventListener("click", async () => {
+  const game = state.game;
+  const title =
+    (game.details && game.details.title) ||
+    (game.item && game.item.title) ||
+    "Game";
+  try {
+    await api.copyText(String(title));
+    setGameNote("Title copied.", "ok");
+  } catch (error) {
+    setGameNote(
+      cleanErrorMessage(error && error.message, "Could not copy the title."),
+      "error"
+    );
+  }
+});
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest(".game-favorite");
+  if (!button || button.disabled) return;
+  const url = button.dataset.url;
+  if (!url) return;
+  event.preventDefault();
+  const target = normalizeGameUrl(url);
+  const item =
+    findGameItem(url) ||
+    favoriteItems().find((entry) => normalizeGameUrl(entry.url) === target) || {
+      url,
+      title: button.dataset.title || "Game",
+      image: "",
+      languages: [],
+      postId: 0,
+      views: 0,
+      updatedAt: "",
+      updatedLabel: "",
+    };
+  const details =
+    state.view === "game" &&
+    state.game.item &&
+    normalizeGameUrl(state.game.item.url) === target
+      ? state.game.details
+      : null;
+  toggleFavorite(item, details);
+});
+
+els.presetSave.addEventListener("click", savePresetFromUI);
+els.presetName.addEventListener("input", () => {
+  clearPresetError();
+  setPresetStatus("");
+});
+els.presetName.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  savePresetFromUI();
+});
+els.presetList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-preset-id]");
+  if (!button) return;
+  const id = button.dataset.presetId;
+  if (button.classList.contains("preset-delete")) deletePreset(id);
+  else if (button.classList.contains("preset-apply")) applyPreset(id);
+});
+
 els.openSettings.addEventListener("click", openSettings);
 els.themeToggle.addEventListener("click", toggleTheme);
 els.networkMode.addEventListener("change", () => {
@@ -2176,6 +3024,9 @@ els.customProxyUrl.addEventListener("keydown", (event) => {
   saveNetworkFromUI();
 });
 els.proxyDownloads.addEventListener("change", () => saveNetworkFromUI());
+els.downloadConcurrency.addEventListener("change", saveDownloadSettingsFromUI);
+els.autoExtract.addEventListener("change", saveDownloadSettingsFromUI);
+els.keepArchives.addEventListener("change", saveDownloadSettingsFromUI);
 els.networkTest.addEventListener("click", testNetworkConnection);
 els.settingsClose.addEventListener("click", () => els.settingsDialog.close());
 els.openLogs.addEventListener("click", () => api.openLogs());
@@ -2190,22 +3041,34 @@ els.welcomeDialog.addEventListener("close", () => {
   refreshNetNotice();
 });
 
-els.welcomeDialog.addEventListener("click", (event) => {
-  if (event.target === els.welcomeDialog) els.welcomeDialog.close();
+els.welcomeDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+});
+
+els.welcomeAutoExtract.addEventListener("change", updateWelcomeDownloadUI);
+els.welcomeNetworkMode.addEventListener("change", () => {
+  clearWelcomeError();
+  updateWelcomeNetworkUI();
+});
+els.welcomeProxyUrl.addEventListener("input", clearWelcomeError);
+els.welcomeTheme.addEventListener("change", () => {
+  applyTheme(els.welcomeTheme.value);
 });
 
 els.welcomeChoose.addEventListener("click", async () => {
-  const dir = await api.chooseDir();
-  if (!dir) return;
-  state.settings = await api.getSettings();
-  els.welcomeDir.value = dir;
-  els.downloadDir.value = dir;
+  try {
+    const dir = await api.chooseDir();
+    if (!dir) return;
+    state.settings = await api.getSettings();
+    els.welcomeDir.value = dir;
+    els.downloadDir.value = dir;
+    clearWelcomeError();
+  } catch (error) {
+    showWelcomeError(error && error.message);
+  }
 });
 
-els.welcomeStart.addEventListener("click", async () => {
-  await markWelcomeSeen();
-  els.welcomeDialog.close();
-});
+els.welcomeStart.addEventListener("click", finishWelcome);
 
 els.chooseDir.addEventListener("click", async () => {
   const dir = await api.chooseDir();
@@ -2432,10 +3295,18 @@ els.filtersClose.addEventListener("click", () => {
 
 els.gameForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (state.library.mode === "favorites") {
+    renderFavoritesMode();
+    els.gameQuery.focus();
+    return;
+  }
   loadLibrary({ reset: true });
 });
 
-els.gameSort.addEventListener("change", () => loadLibrary({ reset: true }));
+els.gameSort.addEventListener("change", () => {
+  if (state.library.mode === "favorites") renderFavoritesMode();
+  else loadLibrary({ reset: true });
+});
 
 els.gameMore.addEventListener("click", () => loadLibrary({ append: true }));
 
@@ -2448,6 +3319,13 @@ els.gameRetry.addEventListener("click", () => {
 els.gameClear.addEventListener("click", () => {
   const action = state.library.emptyAction;
   const library = state.library;
+
+  if (action === "favoriteQuery") {
+    els.gameQuery.value = "";
+    renderFavoritesMode();
+    els.gameQuery.focus();
+    return;
+  }
 
   if (action === "query" || action === "both") els.gameQuery.value = "";
   if (action === "filters" || action === "both") {

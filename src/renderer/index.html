@@ -142,13 +142,55 @@
               <p class="queue-summary" id="queue-summary" aria-live="polite"></p>
             </div>
 
+            <div class="queue-tools">
+              <div class="queue-filters" role="group" aria-label="Filter queue">
+                <button type="button" class="chip queue-filter" data-queue-filter="all" aria-pressed="true">
+                  All
+                </button>
+                <button type="button" class="chip queue-filter" data-queue-filter="active" aria-pressed="false">
+                  Active
+                </button>
+                <button type="button" class="chip queue-filter" data-queue-filter="paused" aria-pressed="false">
+                  Paused
+                </button>
+                <button type="button" class="chip queue-filter" data-queue-filter="done" aria-pressed="false">
+                  Done
+                </button>
+                <button type="button" class="chip queue-filter" data-queue-filter="failed" aria-pressed="false">
+                  Failed
+                </button>
+              </div>
+              <div class="queue-actions">
+                <button type="button" class="btn btn-small" id="queue-pause-all">Pause all</button>
+                <button type="button" class="btn btn-small" id="queue-resume-all">Resume all</button>
+                <button type="button" class="btn btn-small" id="queue-clear-finished">Clear finished</button>
+              </div>
+            </div>
+            <label class="sr-only" for="queue-search">Search the queue</label>
+            <input
+              class="queue-search"
+              id="queue-search"
+              type="search"
+              maxlength="120"
+              autocomplete="off"
+              placeholder="Search title, file, host, or link"
+            />
+
             <div class="queue-empty" id="queue-empty">
               <p class="empty-title">No downloads yet</p>
               <p class="empty-body">
-                Paste a game page or a direct mirror link above. For game pages, RyuuDM
-                ranks the mirrors and downloads from the first host that still has the
+                Paste a game page or a direct mirror link above. RyuuDM runs several
+                downloads at once and tries the next mirror when a host does not have the
                 file.
               </p>
+            </div>
+
+            <div class="queue-no-match" id="queue-no-match" hidden>
+              <p class="empty-title">No downloads match these filters</p>
+              <p class="empty-body">Try another search or show the whole queue.</p>
+              <button type="button" class="btn btn-secondary btn-small" id="queue-reset">
+                Reset queue filters
+              </button>
             </div>
 
             <ul class="job-list" id="job-list" aria-label="Download queue"></ul>
@@ -308,6 +350,29 @@
                   </select>
                 </div>
 
+                <fieldset class="filter-section preset-section">
+                  <legend>Saved filters</legend>
+                  <p class="filter-help">Keep a search and filter setup for later.</p>
+                  <label class="filter-label" for="preset-name">Filter name</label>
+                  <div class="preset-save-row">
+                    <input
+                      class="preset-name-input"
+                      id="preset-name"
+                      type="text"
+                      maxlength="60"
+                      autocomplete="off"
+                      placeholder="e.g. English fantasy"
+                    />
+                    <button type="button" class="btn btn-secondary btn-small" id="preset-save">
+                      Save current
+                    </button>
+                  </div>
+                  <p class="filter-status" id="preset-status" role="status" aria-live="polite"></p>
+                  <p class="filter-error" id="preset-error" role="alert" hidden></p>
+                  <p class="preset-empty" id="preset-empty">No saved filters yet.</p>
+                  <ul class="preset-list" id="preset-list" aria-label="Saved filters"></ul>
+                </fieldset>
+
                 <button type="button" class="filter-reset" id="filters-clear" hidden>
                   Reset filters
                 </button>
@@ -323,6 +388,14 @@
                   </h2>
                 </div>
                 <div class="results-tools">
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-small favorites-mode"
+                    id="favorites-mode"
+                    aria-pressed="false"
+                  >
+                    Favorites
+                  </button>
                   <label class="sort-control" for="game-sort">
                     Sort by
                     <select id="game-sort">
@@ -406,6 +479,20 @@
                   <button type="button" class="btn btn-primary" id="game-add-button">
                     Add to queue
                   </button>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    id="game-favorite-button"
+                    aria-pressed="false"
+                  >
+                    Save
+                  </button>
+                  <button type="button" class="btn btn-secondary" id="game-open-page">
+                    Open page
+                  </button>
+                  <button type="button" class="btn btn-secondary" id="game-copy-title">
+                    Copy title
+                  </button>
                   <p
                     class="game-action-status"
                     id="game-action-status"
@@ -413,6 +500,12 @@
                     aria-live="polite"
                   ></p>
                 </div>
+                <p
+                  class="game-detail-note"
+                  id="game-detail-note"
+                  role="status"
+                  aria-live="polite"
+                ></p>
                 <p class="form-error" id="game-action-error" role="alert" hidden></p>
 
                 <div class="game-detail-tags-wrap" id="game-detail-tags-wrap" hidden>
@@ -480,6 +573,35 @@
               Choose folder
             </button>
           </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="group-title">Downloads</h3>
+          <label class="field-label" for="download-concurrency">At the same time</label>
+          <select id="download-concurrency" class="network-select">
+            <option value="1">1 download</option>
+            <option value="2">2 downloads</option>
+            <option value="3">3 downloads</option>
+            <option value="4">4 downloads</option>
+            <option value="5">5 downloads</option>
+          </select>
+          <p class="helper">Run one to five downloads together. The rest wait in the queue.</p>
+          <label class="checkbox-row" for="auto-extract">
+            <input type="checkbox" id="auto-extract" />
+            <span>Extract archives after download</span>
+          </label>
+          <p class="helper">
+            Extract finished .zip, .rar, and .7z files into a folder named after the game.
+          </p>
+          <label class="checkbox-row" for="keep-archives">
+            <input type="checkbox" id="keep-archives" />
+            <span>Keep archive files</span>
+          </label>
+          <p class="helper">
+            Leave the original archive beside the extracted folder. Extract archives must
+            be on for this to matter.
+          </p>
+          <p class="form-error" id="download-settings-error" role="alert" hidden></p>
         </div>
 
         <div class="settings-group">
@@ -565,9 +687,10 @@
           <h2 class="section-title" id="welcome-title">Welcome to RyuuDM</h2>
         </div>
         <p class="helper">
-          Choose where downloads go. RyuuDM reads the Ryuugames catalog and works through
-          its mirrors. The files come from the hosts the library links to.
+          Pick where downloads go and how RyuuDM should work. You can change any of these
+          later in Settings.
         </p>
+
         <div class="settings-group">
           <label class="field-label" for="welcome-dir">Download folder</label>
           <div class="dir-row">
@@ -577,10 +700,65 @@
             </button>
           </div>
         </div>
-        <p class="helper">
-          If the catalog does not load, check your connection. Settings has a built-in
-          bypass and a custom proxy option. Both stay on this computer.
-        </p>
+
+        <div class="welcome-grid">
+          <div class="settings-group">
+            <h3 class="group-title">Downloads</h3>
+            <label class="field-label" for="welcome-concurrency">At the same time</label>
+            <select id="welcome-concurrency" class="network-select">
+              <option value="1">1 download</option>
+              <option value="2">2 downloads</option>
+              <option value="3">3 downloads</option>
+              <option value="4">4 downloads</option>
+              <option value="5">5 downloads</option>
+            </select>
+            <label class="checkbox-row" for="welcome-auto-extract">
+              <input type="checkbox" id="welcome-auto-extract" />
+              <span>Extract archives after download</span>
+            </label>
+            <label class="checkbox-row" for="welcome-keep-archives">
+              <input type="checkbox" id="welcome-keep-archives" />
+              <span>Keep archive files</span>
+            </label>
+          </div>
+
+          <div class="settings-group">
+            <h3 class="group-title">Appearance</h3>
+            <label class="field-label" for="welcome-theme">Theme</label>
+            <select id="welcome-theme" class="network-select">
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+            <p class="helper">Switch between the light and dark window colors.</p>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <h3 class="group-title">Network</h3>
+          <label class="field-label" for="welcome-network-mode">Connection mode</label>
+          <select id="welcome-network-mode" class="network-select">
+            <option value="direct">Direct</option>
+            <option value="builtin-bypass">Built-in bypass (DoH + TLS split)</option>
+            <option value="custom-proxy">Custom proxy</option>
+          </select>
+          <p class="helper" id="welcome-network-help"></p>
+          <div class="network-proxy-field" id="welcome-proxy-field" hidden>
+            <label class="field-label" for="welcome-proxy-url">Proxy address</label>
+            <input
+              id="welcome-proxy-url"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="socks5h://127.0.0.1:9050"
+            />
+          </div>
+          <label class="checkbox-row" for="welcome-proxy-downloads">
+            <input type="checkbox" id="welcome-proxy-downloads" />
+            <span>Apply to mirror downloads</span>
+          </label>
+        </div>
+
+        <p class="form-error" id="welcome-error" role="alert" hidden></p>
         <div class="welcome-actions">
           <button type="button" class="btn btn-primary" id="welcome-start">
             Start browsing
@@ -638,6 +816,9 @@
         </a>
         <div class="game-actions">
           <button type="button" class="btn btn-small game-add">Add</button>
+          <button type="button" class="btn btn-small game-favorite" aria-pressed="false">
+            Save
+          </button>
         </div>
       </li>
     </template>

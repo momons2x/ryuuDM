@@ -6,6 +6,8 @@ const {
   shell,
   nativeTheme,
   session,
+  Notification,
+  clipboard,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -22,6 +24,13 @@ const {
   redactProxy,
 } = require("./network/config");
 const { startBypassProxy, stopBypassProxy } = require("./network/bypass-proxy");
+const {
+  normalizeConcurrency,
+  normalizeAutoExtract,
+  normalizeKeepArchives,
+  normalizeFavorites,
+  normalizeFilterPresets,
+} = require("./preferences");
 const log = require("./log");
 
 const APP_ID = "com.momons2x.ryuudm";
@@ -34,6 +43,77 @@ let downloader = null;
 let activeBypass = null;
 let activeNetwork = { mode: "builtin-bypass", proxyUrl: "", proxyDownloads: false };
 let networkApplyQueue = Promise.resolve();
+const previousJobStatuses = new Map();
+
+function activeJobState(job) {
+  return ["downloading", "resolving", "extracting"].includes(job && job.status);
+}
+
+function updateTaskbarProgress(jobs) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const active = jobs.filter(activeJobState);
+  if (!active.length) {
+    mainWindow.setProgressBar(-1);
+    return;
+  }
+  let sum = 0;
+  let known = 0;
+  for (const job of active) {
+    if (job.status === "extracting") {
+      if (Number.isFinite(job.extractProgress)) {
+        sum += Math.min(1, Math.max(0, job.extractProgress / 100));
+        known += 1;
+      }
+    } else if (job.status === "downloading" && Number.isFinite(job.total) && job.total > 0) {
+      sum += Math.min(1, Math.max(0, (Number(job.progress) || 0) / 100));
+      known += 1;
+    }
+  }
+  if (known > 0) {
+    mainWindow.setProgressBar(sum / active.length, { mode: "normal" });
+  } else {
+    mainWindow.setProgressBar(0, { mode: "indeterminate" });
+  }
+}
+
+function notifyCompletedJobs(jobs) {
+  const canNotify = Notification.isSupported();
+  const windowVisible =
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    mainWindow.isFocused() &&
+    !mainWindow.isMinimized();
+  let shown = 0;
+
+  for (const job of jobs) {
+    const previous = previousJobStatuses.get(job.id);
+    const justFinished = job.status === "completed" && previous && previous !== "completed";
+    if (justFinished && canNotify && !windowVisible && shown < 3) {
+      const title = job.extractWarning
+        ? "Download finished, extraction failed"
+        : "Download complete";
+      const name = job.title || job.filename || "Game";
+      const body = job.extractWarning
+        ? name + " was saved, but the archive could not be extracted."
+        : name + " is ready.";
+      const notification = new Notification({ title, body });
+      notification.on("click", () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      });
+      notification.show();
+      shown += 1;
+    }
+    previousJobStatuses.set(job.id, job.status);
+  }
+
+  const present = new Set(jobs.map((job) => job.id));
+  for (const id of previousJobStatuses.keys()) {
+    if (!present.has(id)) previousJobStatuses.delete(id);
+  }
+}
 
 function normalizedTheme(value) {
   return value === "dark" ? "dark" : "light";
@@ -224,6 +304,21 @@ function registerIpc() {
     if (patch && typeof patch.hasSeenWelcome === "boolean") {
       allowed.hasSeenWelcome = patch.hasSeenWelcome;
     }
+    if (patch && patch.downloadConcurrency !== undefined) {
+      allowed.downloadConcurrency = normalizeConcurrency(patch.downloadConcurrency);
+    }
+    if (patch && typeof patch.autoExtract === "boolean") {
+      allowed.autoExtract = normalizeAutoExtract(patch.autoExtract);
+    }
+    if (patch && typeof patch.keepArchives === "boolean") {
+      allowed.keepArchives = normalizeKeepArchives(patch.keepArchives);
+    }
+    if (patch && Array.isArray(patch.favorites)) {
+      allowed.favorites = normalizeFavorites(patch.favorites);
+    }
+    if (patch && Array.isArray(patch.filterPresets)) {
+      allowed.filterPresets = normalizeFilterPresets(patch.filterPresets);
+    }
     if (patch && (patch.theme === "light" || patch.theme === "dark")) {
       allowed.theme = patch.theme;
     }
@@ -242,6 +337,7 @@ function registerIpc() {
       }
     }
     if (allowed.network) await applyNetworkSettings();
+    if ("downloadConcurrency" in allowed && downloader) downloader.pump();
     return settings;
   });
 
@@ -340,6 +436,27 @@ function registerIpc() {
   ipcMain.handle("job:resume", (_event, id) => downloader.resume(id));
   ipcMain.handle("job:retry", (_event, id) => downloader.retry(id));
   ipcMain.handle("job:remove", (_event, id) => downloader.remove(id));
+  ipcMain.handle("queue:pause-all", () => downloader.pauseAll());
+  ipcMain.handle("queue:resume-all", () => downloader.resumeAll());
+  ipcMain.handle("queue:clear-finished", () => downloader.clearFinished());
+
+  ipcMain.handle("shell:open-external", (_event, value) => {
+    try {
+      const url = new URL(String(value || "").trim());
+      if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+      const host = url.hostname.toLowerCase();
+      if (host !== "ryuugames.com" && !host.endsWith(".ryuugames.com")) return false;
+      shell.openExternal(url.href);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle("clipboard:write", (_event, value) => {
+    clipboard.writeText(String(value == null ? "" : value).slice(0, 1000));
+    return true;
+  });
 
   ipcMain.handle("job:open-folder", (_event, id) => {
     const job = downloader.jobs.get(id);
@@ -399,6 +516,8 @@ async function start() {
   downloader.restore(store.loadJobs());
   downloader.on("update", (jobs) => {
     persist(jobs);
+    updateTaskbarProgress(jobs);
+    notifyCompletedJobs(jobs);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("jobs:update", jobs);
     }
@@ -407,6 +526,7 @@ async function start() {
   registerIpc();
   await applyNetworkSettings();
   createWindow();
+  downloader.pump();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

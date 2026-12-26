@@ -12,6 +12,7 @@ const { USER_AGENT } = require("./curl");
 const { getProxyAgents } = require("./network/proxy-agent");
 const { createProxyFetch } = require("./network/proxy-fetch");
 const { extractArchive, isArchivePath } = require("./extract");
+const { normalizeConcurrency } = require("./preferences");
 const log = require("./log");
 
 const GAME_HOST = /(^|\.)ryuugames\.com$/i;
@@ -136,7 +137,7 @@ class Downloader extends EventEmitter {
     this.getSettings = getSettings;
     this.jobs = new Map();
     this.queue = [];
-    this.activeId = null;
+    this.active = new Set();
     this.lastEmit = 0;
     this.network = { mode: "builtin-bypass", proxyUrl: "", proxyDownloads: false };
   }
@@ -173,6 +174,7 @@ class Downloader extends EventEmitter {
       filePath: null,
       error: null,
       extractDir: null,
+      extractProgress: null,
       extractWarning: null,
       pendingExtraction: false,
       mirrors: [],
@@ -189,16 +191,29 @@ class Downloader extends EventEmitter {
   }
 
   restore(jobs) {
+    const pending = [];
     for (const saved of jobs || []) {
       if (!saved || !saved.id) continue;
+      const interrupted = ["downloading", "resolving", "extracting", "ready"].includes(saved.status);
+      if (saved.pendingExtraction && saved.extractDir) {
+        try {
+          fs.rmSync(saved.extractDir, { recursive: true, force: true });
+        } catch {}
+      }
       const job = {
         ...saved,
-        status: ["downloading", "resolving", "extracting", "ready"].includes(saved.status)
-          ? "paused"
-          : saved.status,
+        status: interrupted ? "paused" : saved.status,
         speed: 0,
+        extractDir: saved.pendingExtraction ? null : saved.extractDir || null,
+        extractProgress: null,
+        _runToken: 0,
       };
       this.jobs.set(job.id, job);
+      if (job.status === "pending") pending.push(job);
+    }
+    pending.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    for (const job of pending) {
+      if (!this.queue.includes(job.id)) this.queue.push(job.id);
     }
     this.emitUpdate(true);
   }
@@ -220,6 +235,7 @@ class Downloader extends EventEmitter {
         filePath: job.filePath,
         error: job.error,
         extractDir: job.extractDir || null,
+        extractProgress: Number.isFinite(job.extractProgress) ? job.extractProgress : null,
         extractWarning: job.extractWarning || null,
         pendingExtraction: Boolean(job.pendingExtraction),
         sizeText: job.sizeText,
@@ -238,47 +254,174 @@ class Downloader extends EventEmitter {
   }
 
   update(job, patch) {
+    if (!job || job._removed || !this.jobs.has(job.id)) return;
     Object.assign(job, patch, { updatedAt: Date.now() });
     this.emitUpdate(Boolean(patch.status));
+  }
+
+  isRunCurrent(job, token) {
+    return (
+      Boolean(job) &&
+      !job._removed &&
+      this.jobs.get(job.id) === job &&
+      job._runToken === token
+    );
+  }
+
+  updateRun(job, token, patch) {
+    if (!this.isRunCurrent(job, token)) return false;
+    this.update(job, patch);
+    return true;
+  }
+
+  pauseJob(job) {
+    if (!job || job._removed) return false;
+    if (job.status === "pending") {
+      this.queue = this.queue.filter((id) => id !== job.id);
+      this.update(job, { status: "paused", speed: 0 });
+      return true;
+    }
+    if (!["downloading", "resolving", "extracting"].includes(job.status)) return false;
+    job._pauseRequested = true;
+    job._runToken = (job._runToken || 0) + 1;
+    if (job._extractChild) {
+      try {
+        job._extractChild.kill();
+      } catch {}
+    }
+    if (job._abort) {
+      try {
+        job._abort();
+      } catch {}
+    }
+    this.update(job, { status: "paused", speed: 0 });
+    return true;
   }
 
   pause(id) {
     const job = this.jobs.get(id);
     if (!job) return;
-    if (job.status === "downloading" || job.status === "resolving") {
-      job._pauseRequested = true;
-      if (job._abort) job._abort();
-      this.update(job, { status: "paused", speed: 0 });
+    this.pauseJob(job);
+  }
+
+  pauseAll() {
+    for (const job of this.jobs.values()) this.pauseJob(job);
+    this.emitUpdate(true);
+  }
+
+  resumeJob(job) {
+    if (!job || job._removed) return false;
+    if (!["paused", "failed", "unsupported"].includes(job.status)) return false;
+    job._runToken = (job._runToken || 0) + 1;
+    job._pauseRequested = false;
+    const patch = { status: "pending", speed: 0, error: null };
+    if (job.pendingExtraction) {
+      patch.extractDir = null;
+      patch.extractProgress = null;
+      patch.extractWarning = null;
+      job.extractDir = null;
+      job.extractProgress = null;
+      job.extractWarning = null;
     }
+    this.update(job, patch);
+    if (!this.queue.includes(job.id)) this.queue.push(job.id);
+    return true;
   }
 
   resume(id) {
     const job = this.jobs.get(id);
     if (!job) return;
-    if (["paused", "failed", "unsupported"].includes(job.status)) {
-      job.error = null;
-      job._pauseRequested = false;
-      this.update(job, { status: "pending", speed: 0 });
-      if (!this.queue.includes(id)) this.queue.push(id);
+    if (this.resumeJob(job)) this.pump();
+  }
+
+  resumeAll() {
+    const paused = [...this.jobs.values()]
+      .filter((job) => job.status === "paused")
+      .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    let resumed = 0;
+    for (const job of paused) {
+      if (this.resumeJob(job)) resumed += 1;
+    }
+    if (resumed) {
+      this.emitUpdate(true);
       this.pump();
     }
+    return resumed;
+  }
+
+  clearFinished() {
+    let removed = 0;
+    for (const [id, job] of [...this.jobs]) {
+      if (!["completed", "failed", "unsupported"].includes(job.status)) continue;
+      job._removed = true;
+      job._runToken = (job._runToken || 0) + 1;
+      this.queue = this.queue.filter((queued) => queued !== id);
+      this.jobs.delete(id);
+      removed += 1;
+    }
+    if (removed) this.emitUpdate(true);
+    return removed;
   }
 
   retry(id) {
     const job = this.jobs.get(id);
     if (!job) return;
+    let archiveReady = false;
+    if (job.extractWarning && job.filePath && isArchivePath(job.filePath)) {
+      try {
+        archiveReady = fs.statSync(job.filePath).isFile();
+      } catch {
+        archiveReady = false;
+      }
+    }
+
+    job._runToken = (job._runToken || 0) + 1;
+    job._pauseRequested = false;
     job.error = null;
+
+    if (archiveReady) {
+      job.descriptor = null;
+      job.extractDir = null;
+      job.extractProgress = null;
+      job.pendingExtraction = true;
+      this.update(job, {
+        status: "pending",
+        speed: 0,
+        error: null,
+        extractDir: null,
+        extractProgress: null,
+        extractWarning: null,
+        pendingExtraction: true,
+      });
+      if (!this.queue.includes(id)) this.queue.push(id);
+      this.pump();
+      return;
+    }
+
     job.tried = [];
     job.descriptor = null;
-    job._pauseRequested = false;
     job.received = 0;
     job.progress = 0;
+    job.extractDir = null;
+    job.extractProgress = null;
+    job.extractWarning = null;
+    job.pendingExtraction = false;
     if (job.filePath && fs.existsSync(job.filePath + ".part")) {
       try {
         fs.unlinkSync(job.filePath + ".part");
       } catch {}
     }
-    this.update(job, { status: "pending", speed: 0, total: null, progress: 0 });
+    this.update(job, {
+      status: "pending",
+      speed: 0,
+      total: null,
+      progress: 0,
+      error: null,
+      extractDir: null,
+      extractProgress: null,
+      extractWarning: null,
+      pendingExtraction: false,
+    });
     if (!this.queue.includes(id)) this.queue.push(id);
     this.pump();
   }
@@ -287,11 +430,25 @@ class Downloader extends EventEmitter {
     const job = this.jobs.get(id);
     if (!job) return;
     job._removed = true;
-    if (job._abort) job._abort();
+    job._pauseRequested = true;
+    job._runToken = (job._runToken || 0) + 1;
+    if (job._extractChild) {
+      try {
+        job._extractChild.kill();
+      } catch {}
+    }
+    if (job._abort) {
+      try {
+        job._abort();
+      } catch {}
+    }
+    if (job.extractDir && (job.status === "extracting" || job.pendingExtraction)) {
+      fsp.rm(job.extractDir, { recursive: true, force: true }).catch(() => {});
+    }
     this.queue = this.queue.filter((queued) => queued !== id);
     this.jobs.delete(id);
     this.emitUpdate(true);
-    if (this.activeId !== id) this.pump();
+    this.pump();
   }
 
   orderMirrors(mirrors) {
@@ -312,15 +469,19 @@ class Downloader extends EventEmitter {
   }
 
   pump() {
-    if (this.activeId) return;
-    while (this.queue.length) {
+    const settings = this.getSettings() || {};
+    const limit = normalizeConcurrency(settings.downloadConcurrency);
+    while (this.active.size < limit && this.queue.length) {
       const id = this.queue.shift();
       const job = this.jobs.get(id);
-      if (!job || job.status !== "pending") continue;
-      this.activeId = id;
-      this.process(job)
+      if (!job || job.status !== "pending" || this.active.has(id)) continue;
+      this.active.add(id);
+      const token = (job._runToken || 0) + 1;
+      job._runToken = token;
+      job._pauseRequested = false;
+      this.process(job, token)
         .catch((error) => {
-          if (job._removed) return;
+          if (!this.isRunCurrent(job, token)) return;
           log.error("Job " + job.id + " failed", error);
           this.update(job, {
             status: "failed",
@@ -329,17 +490,21 @@ class Downloader extends EventEmitter {
           });
         })
         .finally(() => {
-          if (this.activeId === id) this.activeId = null;
+          this.active.delete(id);
           this.emitUpdate(true);
           this.pump();
         });
-      return;
     }
   }
 
-  async process(job) {
+  async process(job, token) {
     job._pauseRequested = false;
-    if (job._removed) return;
+    if (!this.isRunCurrent(job, token)) return;
+    const update = (patch) => this.updateRun(job, token, patch);
+    const stale = () => !this.isRunCurrent(job, token);
+    const stopPaused = () => {
+      if (this.isRunCurrent(job, token)) update({ status: "paused", speed: 0 });
+    };
 
     if (
       job.pendingExtraction &&
@@ -349,51 +514,70 @@ class Downloader extends EventEmitter {
       fs.existsSync(job.filePath)
     ) {
       const dir = await this.ensureDir();
-      await this.extractIfArchive(job, dir);
-      if (job._removed) return;
-      this.update(job, { status: "completed", progress: 100, speed: 0, error: null });
+      if (stale()) return;
+      if (job._pauseRequested) {
+        stopPaused();
+        return;
+      }
+      await this.extractIfArchive(job, dir, token);
+      if (stale()) return;
+      if (job._pauseRequested || job.status === "paused") {
+        stopPaused();
+        return;
+      }
+      update({ status: "completed", progress: 100, speed: 0, error: null });
       return;
     }
 
     if (job.descriptor) {
-      this.update(job, { status: "downloading", error: null, speed: 0 });
+      update({ status: "downloading", error: null, speed: 0 });
       try {
-        await this.download(job, job.descriptor);
-        if (job._removed) return;
+        await this.download(job, job.descriptor, token);
+        if (stale()) return;
         if (job._pauseRequested) {
-          this.update(job, { status: "paused" });
+          stopPaused();
           return;
         }
         job.descriptor = null;
-        this.update(job, { status: "completed", progress: 100, speed: 0, error: null });
+        update({ status: "completed", progress: 100, speed: 0, error: null });
         return;
       } catch (error) {
-        if (job._removed) return;
+        if (stale()) return;
         if (job._pauseRequested) {
-          this.update(job, { status: "paused" });
+          stopPaused();
           return;
         }
         job.descriptor = null;
-        this.update(job, { error: error.message });
+        update({ error: error.message });
       }
     }
 
-    this.update(job, { status: "resolving", error: null, speed: 0 });
+    update({ status: "resolving", error: null, speed: 0 });
 
     if (isDirectLink(job.input)) {
-      await this.processDirect(job);
+      await this.processDirect(job, token);
       return;
     }
 
-    const game = await resolveGame(job.input);
-    if (job._removed) return;
+    let game;
+    try {
+      game = await resolveGame(job.input);
+    } catch (error) {
+      if (stale()) return;
+      if (job._pauseRequested) {
+        stopPaused();
+        return;
+      }
+      throw error;
+    }
+    if (stale()) return;
     if (job._pauseRequested) {
-      this.update(job, { status: "paused" });
+      stopPaused();
       return;
     }
 
     const ordered = this.orderMirrors(game.mirrors);
-    this.update(job, {
+    update({
       title: game.title,
       sizeText: game.size,
       mirrors: ordered.map((mirror) => ({
@@ -405,31 +589,31 @@ class Downloader extends EventEmitter {
 
     const errors = [];
     for (const mirror of ordered) {
-      if (job._removed) return;
+      if (stale()) return;
       if (job._pauseRequested) {
-        this.update(job, { status: "paused" });
+        stopPaused();
         return;
       }
       const label = hostLabel(mirror.host);
-      this.update(job, { host: label, status: "resolving", error: null });
+      update({ host: label, status: "resolving", error: null });
       job.tried.push(label);
       try {
         const descriptor = await resolveHost(mirror.url);
-        if (job._removed) return;
+        if (stale()) return;
         if (job._pauseRequested) {
-          this.update(job, { status: "paused" });
+          stopPaused();
           return;
         }
         job.descriptor = descriptor;
-        this.update(job, { status: "downloading", host: label });
-        await this.download(job, descriptor);
-        if (job._removed) return;
+        update({ status: "downloading", host: label });
+        await this.download(job, descriptor, token);
+        if (stale()) return;
         if (job._pauseRequested) {
-          this.update(job, { status: "paused" });
+          stopPaused();
           return;
         }
         job.descriptor = null;
-        this.update(job, {
+        update({
           status: "completed",
           progress: 100,
           speed: 0,
@@ -437,18 +621,18 @@ class Downloader extends EventEmitter {
         });
         return;
       } catch (error) {
-        if (job._removed) return;
+        if (stale()) return;
         errors.push(label + ": " + error.message);
-        this.update(job, { error: error.message });
+        update({ error: error.message });
         if (job._pauseRequested) {
-          this.update(job, { status: "paused" });
+          stopPaused();
           return;
         }
       }
     }
 
     job.descriptor = null;
-    this.update(job, {
+    update({
       status: "failed",
       host: null,
       speed: 0,
@@ -459,20 +643,26 @@ class Downloader extends EventEmitter {
     });
   }
 
-  async processDirect(job) {
-    this.update(job, { status: "resolving", error: null, speed: 0 });
+  async processDirect(job, token) {
+    const update = (patch) => this.updateRun(job, token, patch);
+    const stale = () => !this.isRunCurrent(job, token);
+    const stopPaused = () => {
+      if (this.isRunCurrent(job, token)) update({ status: "paused", speed: 0 });
+    };
+
+    update({ status: "resolving", error: null, speed: 0 });
 
     let descriptor;
     try {
       descriptor = await resolveHost(job.input);
     } catch (error) {
-      if (job._removed) return;
+      if (stale()) return;
       if (job._pauseRequested) {
-        this.update(job, { status: "paused" });
+        stopPaused();
         return;
       }
       log.warn("Direct link failed: " + job.id, error);
-      this.update(job, {
+      update({
         status: "failed",
         speed: 0,
         error: error.message || "Could not resolve the link",
@@ -480,35 +670,35 @@ class Downloader extends EventEmitter {
       return;
     }
 
-    if (job._removed) return;
+    if (stale()) return;
     if (job._pauseRequested) {
-      this.update(job, { status: "paused" });
+      stopPaused();
       return;
     }
 
     const host = hostLabel(hostFromUrl(job.input));
     const title = descriptor.filename || nameFromUrl(job.input) || host;
     job.descriptor = descriptor;
-    this.update(job, { title, host, status: "downloading", error: null, speed: 0 });
+    update({ title, host, status: "downloading", error: null, speed: 0 });
 
     try {
-      await this.download(job, descriptor);
-      if (job._removed) return;
+      await this.download(job, descriptor, token);
+      if (stale()) return;
       if (job._pauseRequested) {
-        this.update(job, { status: "paused" });
+        stopPaused();
         return;
       }
       job.descriptor = null;
-      this.update(job, { status: "completed", progress: 100, speed: 0, error: null });
+      update({ status: "completed", progress: 100, speed: 0, error: null });
     } catch (error) {
-      if (job._removed) return;
+      if (stale()) return;
       if (job._pauseRequested) {
-        this.update(job, { status: "paused" });
+        stopPaused();
         return;
       }
       job.descriptor = null;
       log.warn("Direct download failed: " + job.id, error);
-      this.update(job, {
+      update({
         status: "failed",
         speed: 0,
         error: error.message || "Download failed",
@@ -524,22 +714,28 @@ class Downloader extends EventEmitter {
     return dir;
   }
 
-  async download(job, descriptor) {
+  async download(job, descriptor, token) {
+    if (!this.isRunCurrent(job, token)) return;
     const dir = await this.ensureDir();
+    if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
     const baseName = sanitizeName(descriptor.filename || job.title || "download");
     const partPath = path.join(dir, baseName + ".part");
     job.filePath = path.join(dir, baseName);
 
     if (descriptor.type === "mega") {
-      await this.downloadMega(job, descriptor, dir, partPath);
+      await this.downloadMega(job, descriptor, dir, partPath, token);
     } else {
-      await this.downloadHttp(job, descriptor, dir, partPath);
+      await this.downloadHttp(job, descriptor, dir, partPath, token);
     }
 
-    await this.extractIfArchive(job, dir);
+    if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
+    const settings = this.getSettings() || {};
+    if (settings.autoExtract !== false) {
+      await this.extractIfArchive(job, dir, token);
+    }
   }
 
-  async extractIfArchive(job, dir) {
+  async extractIfArchive(job, dir, token) {
     const archivePath = job.filePath;
     if (!archivePath || !isArchivePath(archivePath)) return;
 
@@ -549,62 +745,140 @@ class Downloader extends EventEmitter {
     } catch {
       return;
     }
+    if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
 
     const baseName =
       sanitizeName(
         job.title || path.basename(archivePath, path.extname(archivePath))
       ) || "game";
-    const targetDir =
-      job.extractDir && fs.existsSync(job.extractDir)
-        ? job.extractDir
-        : uniqueDir(dir, baseName);
+    const targetDir = uniqueDir(dir, baseName);
 
     job.pendingExtraction = true;
     job.extractDir = targetDir;
-    this.update(job, {
+    job.extractProgress = 0;
+    job.extractWarning = null;
+    this.updateRun(job, token, {
       status: "extracting",
       speed: 0,
       error: null,
       extractDir: targetDir,
+      extractProgress: 0,
+      extractWarning: null,
       pendingExtraction: true,
     });
 
     try {
-      await extractArchive({ archivePath, targetDir });
-      try {
-        await fsp.unlink(archivePath);
-      } catch (error) {
-        log.warn("Could not remove archive after extraction for " + job.id, error);
+      await extractArchive({
+        archivePath,
+        targetDir,
+        onProgress: (percent) => {
+          if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
+          const value = Math.min(100, Math.max(0, Number(percent) || 0));
+          job.extractProgress = value;
+          this.updateRun(job, token, { extractProgress: value });
+        },
+        onChild: (child) => {
+          job._extractChild = child;
+          if (job._removed || job._pauseRequested || !this.isRunCurrent(job, token)) {
+            try {
+              child.kill();
+            } catch {}
+          }
+        },
+      });
+      job._extractChild = null;
+
+      if (
+        job._removed ||
+        job._pauseRequested ||
+        job.status === "paused" ||
+        !this.isRunCurrent(job, token)
+      ) {
+        await fsp.rm(targetDir, { recursive: true, force: true }).catch(() => {});
+        if (job._removed) return;
+        job.pendingExtraction = true;
+        job.extractDir = null;
+        job.extractProgress = null;
+        job.extractWarning = null;
+        if (job.status === "paused" && this.jobs.get(job.id) === job) {
+          this.update(job, {
+            status: "paused",
+            speed: 0,
+            error: null,
+            extractDir: null,
+            extractProgress: null,
+            extractWarning: null,
+            pendingExtraction: true,
+          });
+        }
+        return;
+      }
+
+      const settings = this.getSettings() || {};
+      if (settings.keepArchives !== true) {
+        try {
+          await fsp.unlink(archivePath);
+        } catch (error) {
+          log.warn("Could not remove archive after extraction for " + job.id, error);
+        }
       }
       job.pendingExtraction = false;
       job.extractWarning = null;
+      job.extractProgress = null;
       job.filePath = targetDir;
       job.filename = path.basename(targetDir);
-      this.update(job, {
+      this.updateRun(job, token, {
         filePath: targetDir,
         filename: job.filename,
         extractDir: targetDir,
+        extractProgress: null,
         extractWarning: null,
         pendingExtraction: false,
       });
     } catch (error) {
+      job._extractChild = null;
+      await fsp.rm(targetDir, { recursive: true, force: true }).catch(() => {});
+      if (job._removed) return;
+      if (
+        job._pauseRequested ||
+        job.status === "paused" ||
+        !this.isRunCurrent(job, token)
+      ) {
+        job.pendingExtraction = true;
+        job.extractDir = null;
+        job.extractProgress = null;
+        job.extractWarning = null;
+        if (job.status === "paused" && this.jobs.get(job.id) === job) {
+          this.update(job, {
+            status: "paused",
+            speed: 0,
+            error: null,
+            extractDir: null,
+            extractProgress: null,
+            extractWarning: null,
+            pendingExtraction: true,
+          });
+        }
+        return;
+      }
       job.pendingExtraction = false;
-      const message = "Could not extract the archive: " + error.message;
-      log.warn("Extraction failed for " + job.id + ": " + error.message);
-      try {
-        await fsp.rm(targetDir, { recursive: true, force: true });
-      } catch {}
       job.extractDir = null;
+      job.extractProgress = null;
+      const message = "Could not extract the archive: " + error.message;
       job.extractWarning = message;
-      this.update(job, {
+      log.warn("Extraction failed for " + job.id + ": " + error.message);
+      this.updateRun(job, token, {
         extractDir: null,
+        extractProgress: null,
         extractWarning: message,
         pendingExtraction: false,
       });
     }
   }
 
-  async downloadHttp(job, descriptor, dir, partPath) {
+  async downloadHttp(job, descriptor, dir, partPath, token) {
+    const update = (patch) => this.updateRun(job, token, patch);
+    const stale = () => !this.isRunCurrent(job, token);
     let startOffset = 0;
     try {
       const stat = await fsp.stat(partPath);
@@ -658,11 +932,15 @@ class Downloader extends EventEmitter {
       });
 
     const { response } = await follow(descriptor.url);
+    if (stale() || job._pauseRequested) {
+      response.resume();
+      throw new Error("Paused");
+    }
     const status = response.statusCode || 0;
 
     if (status === 416) {
       response.resume();
-      await this.finishJob(job, descriptor, dir, partPath);
+      await this.finishJob(job, descriptor, dir, partPath, null, token);
       return;
     }
     if (status >= 400) {
@@ -691,7 +969,7 @@ class Downloader extends EventEmitter {
     finalName = sanitizeName(finalName);
     job.filename = finalName;
 
-    this.update(job, { total, received: startOffset, progress: total ? Math.floor((startOffset / total) * 100) : 0 });
+    update({ total, received: startOffset, progress: total ? Math.floor((startOffset / total) * 100) : 0 });
 
     const writer = fs.createWriteStream(partPath, {
       flags: startOffset > 0 ? "a" : "w",
@@ -708,7 +986,7 @@ class Downloader extends EventEmitter {
           job.speed = Math.round(((received - lastBytes) * 1000) / (now - lastTick));
           lastBytes = received;
           lastTick = now;
-          this.update(job, {
+          update({
             received,
             total,
             progress: total ? Math.min(99, Math.floor((received / total) * 100)) : 0,
@@ -735,16 +1013,19 @@ class Downloader extends EventEmitter {
       response.pipe(writer);
     });
 
+    if (stale()) throw new Error("Paused");
     job.received = received;
-    if (controller.signal.aborted) {
-      this.update(job, { received, progress: total ? Math.floor((received / total) * 100) : 0 });
+    if (controller.signal.aborted || job._pauseRequested) {
+      update({ received, progress: total ? Math.floor((received / total) * 100) : 0 });
       throw new Error("Paused");
     }
 
-    await this.finishJob(job, descriptor, dir, partPath, finalName);
+    await this.finishJob(job, descriptor, dir, partPath, finalName, token);
   }
 
-  async downloadMega(job, descriptor, dir, partPath) {
+  async downloadMega(job, descriptor, dir, partPath, token) {
+    const update = (patch) => this.updateRun(job, token, patch);
+    const stale = () => !this.isRunCurrent(job, token);
     const proxyUrl = this.downloadProxyUrl();
     let file;
     if (proxyUrl) {
@@ -759,6 +1040,7 @@ class Downloader extends EventEmitter {
       file = File.fromURL(descriptor.url);
     }
     await file.loadAttributes();
+    if (stale() || job._pauseRequested) throw new Error("Paused");
 
     let startOffset = 0;
     try {
@@ -774,11 +1056,11 @@ class Downloader extends EventEmitter {
     job.filePath = path.join(dir, finalName);
 
     if (total && startOffset >= total) {
-      await this.finishJob(job, descriptor, dir, partPath, finalName);
+      await this.finishJob(job, descriptor, dir, partPath, finalName, token);
       return;
     }
 
-    this.update(job, {
+    update({
       total,
       received: startOffset,
       progress: total ? Math.floor((startOffset / total) * 100) : 0,
@@ -807,7 +1089,7 @@ class Downloader extends EventEmitter {
           job.speed = Math.round(((received - lastBytes) * 1000) / (now - lastTick));
           lastBytes = received;
           lastTick = now;
-          this.update(job, {
+          update({
             received,
             total,
             progress: total ? Math.min(99, Math.floor((received / total) * 100)) : 0,
@@ -823,25 +1105,37 @@ class Downloader extends EventEmitter {
       stream.pipe(writer);
     });
 
+    if (stale()) throw new Error("Paused");
     job.received = received;
-    if (aborted) {
-      this.update(job, { received, progress: total ? Math.floor((received / total) * 100) : 0 });
+    if (aborted || job._pauseRequested) {
+      update({ received, progress: total ? Math.floor((received / total) * 100) : 0 });
       throw new Error("Paused");
     }
 
-    await this.finishJob(job, descriptor, dir, partPath, finalName);
+    await this.finishJob(job, descriptor, dir, partPath, finalName, token);
   }
 
-  async finishJob(job, descriptor, dir, partPath, finalName) {
+  async finishJob(job, descriptor, dir, partPath, finalName, token) {
+    if (!this.isRunCurrent(job, token) || job._pauseRequested) {
+      throw new Error("Paused");
+    }
     const target = uniquePath(dir, finalName || path.basename(partPath).replace(/\.part$/, ""));
     try {
       await fsp.rename(partPath, target);
     } catch (error) {
       throw new Error("Could not finalize the file: " + error.message);
     }
+    if (!this.isRunCurrent(job, token) || job._pauseRequested) {
+      throw new Error("Paused");
+    }
     job.filePath = target;
     job.filename = path.basename(target);
-    this.update(job, { filePath: job.filePath, filename: job.filename, progress: 100, speed: 0 });
+    this.updateRun(job, token, {
+      filePath: job.filePath,
+      filename: job.filename,
+      progress: 100,
+      speed: 0,
+    });
   }
 }
 
