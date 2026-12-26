@@ -67,6 +67,18 @@ function hostFromUrl(url) {
   }
 }
 
+function linkKey(value) {
+  try {
+    const parsed = new URL(String(value || "").trim());
+    const host = bareHost(parsed.hostname);
+    const pathname = parsed.pathname.replace(/\/+$/, "");
+    if (GAME_HOST.test(host)) return (host + pathname).toLowerCase();
+    return host + pathname + parsed.search + parsed.hash;
+  } catch {
+    return String(value || "").trim().toLowerCase();
+  }
+}
+
 
 function sanitizeName(name) {
   return (
@@ -156,6 +168,21 @@ class Downloader extends EventEmitter {
   downloadProxyUrl() {
     if (!this.network.proxyDownloads) return "";
     return this.network.proxyUrl || "";
+  }
+
+  findDuplicate(input) {
+    const key = linkKey(input);
+    for (const job of this.jobs.values()) {
+      if (!job || job._removed) continue;
+      if (linkKey(job.input) === key) return job;
+    }
+    return null;
+  }
+
+  add(input) {
+    const existing = this.findDuplicate(input);
+    if (existing) return { job: existing, duplicate: true };
+    return { job: this.createJob(input), duplicate: false };
   }
 
   createJob(input) {
@@ -1139,4 +1166,4 @@ class Downloader extends EventEmitter {
   }
 }
 
-module.exports = { Downloader, DIRECT_HOSTS, isSupportedLink, isDirectLink };
+module.exports = { Downloader, DIRECT_HOSTS, isSupportedLink, isDirectLink, linkKey };

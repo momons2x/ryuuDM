@@ -428,8 +428,8 @@ function registerIpc() {
     if (!isSupportedLink(value)) {
       throw new Error("Only Ryuugames pages and supported mirror links work here");
     }
-    const job = downloader.createJob(value);
-    return { id: job.id };
+    const result = downloader.add(value);
+    return { id: result.job.id, duplicate: result.duplicate };
   });
 
   ipcMain.handle("job:pause", (_event, id) => downloader.pause(id));

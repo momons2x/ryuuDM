@@ -76,6 +76,7 @@ const els = {
   links: document.getElementById("links"),
   addButton: document.getElementById("add-button"),
   addError: document.getElementById("add-error"),
+  addStatus: document.getElementById("add-status"),
   jobList: document.getElementById("job-list"),
   queueEmpty: document.getElementById("queue-empty"),
   queueNoMatch: document.getElementById("queue-no-match"),
@@ -598,9 +599,23 @@ function normalizeGameUrl(value) {
   }
 }
 
+function linkKey(value) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^www\./i, "").toLowerCase();
+    const pathname = url.pathname.replace(/\/+$/, "");
+    if (host === "ryuugames.com" || host.endsWith(".ryuugames.com")) {
+      return (host + pathname).toLowerCase();
+    }
+    return host + pathname + url.search + url.hash;
+  } catch {
+    return String(value || "").trim().toLowerCase();
+  }
+}
+
 function jobForUrl(url) {
-  const target = normalizeGameUrl(url);
-  return state.jobs.find((job) => normalizeGameUrl(job.input) === target);
+  const target = linkKey(url);
+  return state.jobs.find((job) => linkKey(job.input) === target);
 }
 
 function favoriteList() {
@@ -2457,6 +2472,8 @@ function setView(name, { focus = true, autoLoad = true } = {}) {
 
 async function addLinks(text) {
   const links = parseLinks(text);
+  els.addStatus.hidden = true;
+  els.addStatus.textContent = "";
   if (!links.length) {
     els.addError.hidden = false;
     els.addError.textContent = "Paste at least one link.";
@@ -2475,10 +2492,31 @@ async function addLinks(text) {
   els.addError.hidden = true;
   els.addButton.disabled = true;
   try {
+    let skipped = 0;
     for (const link of links) {
-      await api.addJob(link);
+      const result = await api.addJob(link);
+      if (result && result.duplicate) skipped += 1;
     }
-    els.links.value = "";
+
+    const added = links.length - skipped;
+    if (added > 0) els.links.value = "";
+    if (skipped > 0) {
+      els.addStatus.hidden = false;
+      if (added > 0) {
+        els.addStatus.textContent =
+          "Added " +
+          added +
+          (added === 1 ? " download" : " downloads") +
+          ". Skipped " +
+          skipped +
+          " already in the queue.";
+      } else if (skipped === 1) {
+        els.addStatus.textContent = "That link is already in the queue.";
+      } else {
+        els.addStatus.textContent =
+          "All " + skipped + " links are already in the queue.";
+      }
+    }
     els.links.focus();
   } catch (error) {
     els.addError.hidden = false;
@@ -3398,8 +3436,19 @@ document.addEventListener("click", async (event) => {
   syncAddButtons();
 
   try {
-    await api.addJob(url);
-    if (state.view === "library") {
+    const result = await api.addJob(url);
+    if (result && result.duplicate) {
+      const jobs = await api.getJobs().catch(() => null);
+      if (jobs) {
+        state.jobs = jobs;
+        renderJobs();
+      }
+      if (state.view === "library") {
+        els.gameStatus.textContent = "Already in the queue.";
+      } else {
+        els.footerStatus.textContent = "Already in the queue.";
+      }
+    } else if (state.view === "library") {
       els.gameStatus.textContent = "Added " + title + " to the queue.";
     } else {
       els.footerStatus.textContent = "Added to the queue.";

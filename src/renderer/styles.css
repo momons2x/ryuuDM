@@ -469,6 +469,11 @@ button:disabled {
   font-size: 12.5px;
 }
 
+.form-status {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
 .game-status {
   min-height: 18px;
   margin-bottom: 8px;

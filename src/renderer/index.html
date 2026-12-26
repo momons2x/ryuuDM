@@ -126,13 +126,15 @@
               <div class="add-row">
                 <p class="helper">
                   Paste one link per line. Ryuugames game pages and direct mirror links both
-                  work. Each link becomes its own download.
+                  work. Each new link becomes its own download. Links already in the queue are
+                  skipped.
                 </p>
                 <button type="submit" class="btn btn-primary" id="add-button">
                   Add to queue
                 </button>
               </div>
               <p class="form-error" id="add-error" role="alert" hidden></p>
+              <p class="form-status" id="add-status" role="status" aria-live="polite" hidden></p>
             </form>
           </section>
 
