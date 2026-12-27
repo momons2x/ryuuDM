@@ -90,7 +90,54 @@ assert.deepEqual(favorite, {
   updatedLabel: "2 days ago",
   views: 1234,
   addedAt: 500,
+  sourceModifiedAt: "",
+  sourceSize: "",
+  sourceTitle: "",
+  lastCheckedAt: 0,
+  lastCheckError: "",
+  updateAvailable: false,
+  updateReason: "",
+  latestModifiedAt: "",
+  latestSize: "",
 });
+const checkedFavorite = normalizeFavorite(
+  {
+    url: "https://www.ryuugames.com/game/",
+    postId: 17,
+    title: "A saved game",
+    sourceModifiedAt: " 2026-01-01T00:00:00 ",
+    sourceSize: " 1 GB ",
+    sourceTitle: " A   saved   game ",
+    lastCheckedAt: 1234,
+    lastCheckError: "  timed   out ",
+    updateAvailable: true,
+    updateReason: "modified",
+    latestModifiedAt: "2026-02-01T00:00:00",
+    latestSize: "2 GB",
+  },
+  500
+);
+assert.equal(checkedFavorite.sourceModifiedAt, "2026-01-01T00:00:00");
+assert.equal(checkedFavorite.sourceSize, "1 GB");
+assert.equal(checkedFavorite.sourceTitle, "A saved game");
+assert.equal(checkedFavorite.lastCheckedAt, 1234);
+assert.equal(checkedFavorite.lastCheckError, "timed out");
+assert.equal(checkedFavorite.updateAvailable, true);
+assert.equal(checkedFavorite.updateReason, "modified");
+assert.equal(checkedFavorite.latestModifiedAt, "2026-02-01T00:00:00");
+assert.equal(checkedFavorite.latestSize, "2 GB");
+const bogusFavorite = normalizeFavorite(
+  {
+    url: "https://www.ryuugames.com/game/",
+    updateAvailable: true,
+    updateReason: "bogus",
+    latestModifiedAt: "2026-02-01T00:00:00",
+  },
+  500
+);
+assert.equal(bogusFavorite.updateAvailable, false);
+assert.equal(bogusFavorite.updateReason, "");
+assert.equal(bogusFavorite.latestModifiedAt, "");
 assert.equal(normalizeFavorite(null), null);
 assert.equal(normalizeFavorite({ url: "https://example.com/nope/" }), null);
 assert.equal(normalizeFavorite({ url: "https://www.ryuugames.com/x/", postId: -2 }).postId, 0);

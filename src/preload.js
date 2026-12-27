@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld("ryuudm", {
   addJob: (input) => ipcRenderer.invoke("job:add", input),
   pauseJob: (id) => ipcRenderer.invoke("job:pause", id),
   resumeJob: (id) => ipcRenderer.invoke("job:resume", id),
-  retryJob: (id) => ipcRenderer.invoke("job:retry", id),
+  retryJob: (id, options) => ipcRenderer.invoke("job:retry", id, options || {}),
   removeJob: (id) => ipcRenderer.invoke("job:remove", id),
   pauseAllJobs: () => ipcRenderer.invoke("queue:pause-all"),
   resumeAllJobs: () => ipcRenderer.invoke("queue:resume-all"),
@@ -27,9 +27,22 @@ contextBridge.exposeInMainWorld("ryuudm", {
   getGameDetails: (input) => ipcRenderer.invoke("game:details", input),
   testNetwork: () => ipcRenderer.invoke("network:test"),
 
+  getLibrary: () => ipcRenderer.invoke("library:list"),
+  removeLibraryEntry: (key) => ipcRenderer.invoke("library:remove", key),
+  openLibraryFolder: (key) => ipcRenderer.invoke("library:open-folder", key),
+  openLibrarySource: (key) => ipcRenderer.invoke("library:open-source", key),
+  extractLibraryEntry: (key) => ipcRenderer.invoke("library:extract", key),
+  checkLibraryUpdates: (options) =>
+    ipcRenderer.invoke("library:check-updates", options || {}),
+
   onJobs: (callback) => {
     const listener = (_event, jobs) => callback(jobs);
     ipcRenderer.on("jobs:update", listener);
     return () => ipcRenderer.removeListener("jobs:update", listener);
+  },
+  onLibraryUpdate: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("library:update", listener);
+    return () => ipcRenderer.removeListener("library:update", listener);
   },
 });

@@ -23,8 +23,9 @@
             <button type="button" class="view-tab is-active" data-view="home" aria-current="page">
               Home
             </button>
+            <button type="button" class="view-tab" data-view="library">Catalog</button>
             <button type="button" class="view-tab" data-view="queue">Queue</button>
-            <button type="button" class="view-tab" data-view="library">Library</button>
+            <button type="button" class="view-tab" data-view="collection">Library</button>
           </nav>
 
           <div class="header-actions">
@@ -43,7 +44,7 @@
             </button>
           </div>
 
-          <button type="button" class="search-button" id="header-search" aria-label="Search the library">
+          <button type="button" class="search-button" id="header-search" aria-label="Search the catalog">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7"></circle>
               <path d="m20 20-3.5-3.5"></path>
@@ -90,9 +91,9 @@
           </div>
           <div class="home-empty" id="home-empty" hidden>
             <p class="empty-title">No games to show right now</p>
-            <p class="empty-body">Open the Library to browse the full catalog.</p>
+            <p class="empty-body">Open the catalog to browse every game.</p>
             <button type="button" class="btn btn-secondary" id="home-library">
-              Open the Library
+              Open the catalog
             </button>
           </div>
 
@@ -410,7 +411,28 @@
                 </div>
               </div>
 
-              <label class="search-label" for="game-query">Search the library</label>
+              <div class="watch-strip" id="favorites-watch" hidden>
+                <div class="watch-copy">
+                  <p class="watch-title">Favorites watch</p>
+                  <p
+                    class="watch-status"
+                    id="favorites-watch-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </div>
+                <div class="watch-actions">
+                  <button type="button" class="btn btn-small" id="favorites-check">
+                    Check for changes
+                  </button>
+                  <button type="button" class="btn btn-small" id="favorites-retry-failed" hidden>
+                    Retry failed checks
+                  </button>
+                </div>
+                <p class="form-error" id="favorites-watch-error" role="alert" hidden></p>
+              </div>
+
+              <label class="search-label" for="game-query">Search the catalog</label>
               <form class="game-search" id="game-form">
                 <div class="search-input-wrap">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -458,6 +480,55 @@
               <p class="results-caption" id="results-caption"></p>
             </section>
           </div>
+        </div>
+
+        <div class="view" id="view-collection" hidden>
+          <section class="collection-panel" aria-labelledby="collection-heading">
+            <div class="collection-head">
+              <div class="collection-title-wrap">
+                <span class="overline">Your downloads</span>
+                <h2 class="section-title" id="collection-heading">Library</h2>
+                <p class="collection-summary" id="collection-summary"></p>
+                <p class="collection-help">
+                  Removing an entry leaves its files on disk.
+                </p>
+              </div>
+              <div class="collection-actions">
+                <button type="button" class="btn btn-primary btn-small" id="collection-check">
+                  Check for changes
+                </button>
+                <button type="button" class="btn btn-small" id="collection-retry-failed" hidden>
+                  Retry failed checks
+                </button>
+              </div>
+            </div>
+            <p
+              class="collection-status"
+              id="collection-status"
+              role="status"
+              aria-live="polite"
+            ></p>
+            <p class="form-error" id="collection-error" role="alert" hidden></p>
+            <p
+              class="collection-load"
+              id="collection-load"
+              role="status"
+              aria-live="polite"
+              hidden
+            >
+              Loading your Library...
+            </p>
+            <div class="collection-empty" id="collection-empty" hidden>
+              <p class="empty-title" id="collection-empty-title">No downloads yet</p>
+              <p class="empty-body" id="collection-empty-body">
+                Finished downloads show up here with their files and update status.
+              </p>
+              <button type="button" class="btn btn-secondary btn-small" id="collection-empty-action">
+                Browse the catalog
+              </button>
+            </div>
+            <ul class="collection-list" id="collection-list" aria-label="Downloaded games"></ul>
+          </section>
         </div>
 
         <div class="view" id="view-game" hidden>
@@ -791,6 +862,10 @@
           <p class="progress-text"></p>
         </div>
         <p class="job-error" role="alert" hidden></p>
+        <div class="job-failures-wrap" hidden>
+          <p class="job-failures-title">Failed attempts</p>
+          <ul class="job-failures"></ul>
+        </div>
         <div class="job-actions">
           <button type="button" class="btn btn-small" data-action="pause"></button>
           <button type="button" class="btn btn-small" data-action="retry">Retry</button>
@@ -810,6 +885,7 @@
           <div class="game-art">
             <img alt="" width="640" height="360" loading="lazy" decoding="async" />
             <span class="game-badges" hidden></span>
+            <span class="game-update-badge" hidden></span>
           </div>
           <div class="game-copy">
             <h3 class="game-title"></h3>

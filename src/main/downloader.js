@@ -13,9 +13,8 @@ const { getProxyAgents } = require("./network/proxy-agent");
 const { createProxyFetch } = require("./network/proxy-fetch");
 const { extractArchive, isArchivePath } = require("./extract");
 const { normalizeConcurrency } = require("./preferences");
+const { hostFromUrl, linkKey, isRyuugamesPage } = require("./links");
 const log = require("./log");
-
-const GAME_HOST = /(^|\.)ryuugames\.com$/i;
 
 const DIRECT_HOSTS = [
   "mediafire.com",
@@ -53,32 +52,85 @@ function isSupportedLink(input) {
     const parsed = new URL(String(input || "").trim());
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
-    return GAME_HOST.test(host) || isDirectHost(host);
+    return isRyuugamesPage(parsed.href) || isDirectHost(host);
   } catch {
     return false;
   }
 }
 
-function hostFromUrl(url) {
-  try {
-    return bareHost(new URL(url).hostname);
-  } catch {
-    return "";
-  }
+const FAILURE_STAGES = new Set(["page", "resolve", "download"]);
+const MAX_JOB_FAILURES = 20;
+
+function cleanFailureHost(value) {
+  return String(value || "").replace(/^www\./i, "").toLowerCase().trim().slice(0, 120);
 }
 
-function linkKey(value) {
-  try {
-    const parsed = new URL(String(value || "").trim());
-    const host = bareHost(parsed.hostname);
-    const pathname = parsed.pathname.replace(/\/+$/, "");
-    if (GAME_HOST.test(host)) return (host + pathname).toLowerCase();
-    return host + pathname + parsed.search + parsed.hash;
-  } catch {
-    return String(value || "").trim().toLowerCase();
-  }
+function failureMessage(value, fallback = "Download failed") {
+  let text = String(value == null ? "" : value.message || value)
+    .replace(/\s+/g, " ")
+    .trim();
+  text = text.replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+    try {
+      const parsed = new URL(match);
+      return parsed.origin + parsed.pathname;
+    } catch {
+      return "[link]";
+    }
+  });
+  text = text.replace(
+    /([?&](?:token|sig|signature|key|expires|auth|download|hash)=)[^&\s]+/gi,
+    "$1[redacted]"
+  );
+  text = text.slice(0, 300).trim();
+  return text || fallback;
 }
 
+function normalizeFailureEntry(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const host = cleanFailureHost(entry.host);
+  const stage = FAILURE_STAGES.has(entry.stage) ? entry.stage : "resolve";
+  const label =
+    String(entry.label == null ? "" : entry.label).replace(/\s+/g, " ").trim().slice(0, 80) ||
+    (host ? hostLabel(host) || host : "Source");
+  const message = failureMessage(entry.message);
+  const atDate = entry.at ? new Date(entry.at) : new Date();
+  const at = Number.isFinite(atDate.getTime()) ? atDate.toISOString() : new Date().toISOString();
+  return { host, label, stage, message, at };
+}
+
+function normalizeJobFailures(list) {
+  if (!Array.isArray(list)) return [];
+  const result = [];
+  for (const entry of list) {
+    const failure = normalizeFailureEntry(entry);
+    if (!failure) continue;
+    result.push(failure);
+  }
+  return result.slice(-MAX_JOB_FAILURES);
+}
+
+function recordFailure(job, failure) {
+  const entry = normalizeFailureEntry(failure);
+  if (!entry) return [];
+  const current = Array.isArray(job.failures) ? job.failures : [];
+  const next = current.filter(
+    (item) =>
+      !(
+        item.host === entry.host &&
+        item.stage === entry.stage &&
+        item.label === entry.label
+      )
+  );
+  next.push(entry);
+  job.failures = next.slice(-MAX_JOB_FAILURES);
+  return job.failures;
+}
+
+function clearHostFailures(job, host) {
+  const cleaned = cleanFailureHost(host);
+  if (!cleaned || !Array.isArray(job.failures)) return;
+  job.failures = job.failures.filter((item) => item.host !== cleaned);
+}
 
 function sanitizeName(name) {
   return (
@@ -144,9 +196,15 @@ const CONTENT_TYPES = {
 };
 
 class Downloader extends EventEmitter {
-  constructor({ getSettings }) {
+  constructor({
+    getSettings,
+    resolveGame: resolveGameForDownload = resolveGame,
+    resolveHost: resolveHostForDownload = resolveHost,
+  }) {
     super();
     this.getSettings = getSettings;
+    this.resolveGame = resolveGameForDownload;
+    this.resolveHost = resolveHostForDownload;
     this.jobs = new Map();
     this.queue = [];
     this.active = new Set();
@@ -199,16 +257,71 @@ class Downloader extends EventEmitter {
       speed: 0,
       filename: null,
       filePath: null,
+      archivePath: null,
       error: null,
       extractDir: null,
       extractProgress: null,
       extractWarning: null,
       pendingExtraction: false,
+      extractionOnly: false,
       mirrors: [],
       tried: [],
+      failures: [],
+      targetHost: null,
       descriptor: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
+    };
+    this.jobs.set(id, job);
+    this.queue.push(id);
+    this.emitUpdate(true);
+    this.pump();
+    return job;
+  }
+
+  queueExtraction(entry) {
+    const archivePath =
+      entry && typeof entry.archivePath === "string" ? entry.archivePath.trim() : "";
+    if (!archivePath || !isArchivePath(archivePath)) {
+      throw new Error("This game has no archive file to extract");
+    }
+    if (!fs.existsSync(archivePath)) {
+      throw new Error("The archive file is no longer available");
+    }
+    const input = String((entry && entry.input) || "").trim();
+    if (!isSupportedLink(input)) {
+      throw new Error("This game has no saved source link");
+    }
+
+    const id = "job_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+    const now = Date.now();
+    const host = hostLabel(hostFromUrl(input));
+    const job = {
+      id,
+      input,
+      title: String((entry && entry.title) || "").trim().slice(0, 300) || "Game",
+      host: String((entry && entry.host) || "").trim().slice(0, 80) || host || null,
+      status: "pending",
+      progress: 0,
+      received: 0,
+      total: null,
+      speed: 0,
+      filename: path.basename(archivePath),
+      filePath: archivePath,
+      archivePath,
+      error: null,
+      extractDir: null,
+      extractProgress: null,
+      extractWarning: null,
+      pendingExtraction: true,
+      extractionOnly: true,
+      mirrors: [],
+      tried: [],
+      failures: [],
+      targetHost: null,
+      descriptor: null,
+      createdAt: now,
+      updatedAt: now,
     };
     this.jobs.set(id, job);
     this.queue.push(id);
@@ -231,8 +344,16 @@ class Downloader extends EventEmitter {
         ...saved,
         status: interrupted ? "paused" : saved.status,
         speed: 0,
+        archivePath:
+          saved.archivePath ||
+          (saved.filePath && isArchivePath(saved.filePath) && !saved.extractDir
+            ? saved.filePath
+            : null),
         extractDir: saved.pendingExtraction ? null : saved.extractDir || null,
         extractProgress: null,
+        failures: normalizeJobFailures(saved.failures),
+        targetHost: cleanFailureHost(saved.targetHost) || null,
+        extractionOnly: Boolean(saved.extractionOnly),
         _runToken: 0,
       };
       this.jobs.set(job.id, job);
@@ -260,14 +381,18 @@ class Downloader extends EventEmitter {
         speed: job.speed,
         filename: job.filename,
         filePath: job.filePath,
+        archivePath: job.archivePath || null,
         error: job.error,
         extractDir: job.extractDir || null,
         extractProgress: Number.isFinite(job.extractProgress) ? job.extractProgress : null,
         extractWarning: job.extractWarning || null,
         pendingExtraction: Boolean(job.pendingExtraction),
+        extractionOnly: Boolean(job.extractionOnly),
         sizeText: job.sizeText,
         mirrors: job.mirrors,
         tried: job.tried,
+        failures: normalizeJobFailures(job.failures),
+        targetHost: job.targetHost || null,
         createdAt: job.createdAt,
         updatedAt: job.updatedAt,
       }));
@@ -342,6 +467,12 @@ class Downloader extends EventEmitter {
     job._runToken = (job._runToken || 0) + 1;
     job._pauseRequested = false;
     const patch = { status: "pending", speed: 0, error: null };
+    if (job.status === "failed" || job.status === "unsupported") {
+      job.failures = [];
+      job.targetHost = null;
+      patch.failures = [];
+      patch.targetHost = null;
+    }
     if (job.pendingExtraction) {
       patch.extractDir = null;
       patch.extractProgress = null;
@@ -390,13 +521,19 @@ class Downloader extends EventEmitter {
     return removed;
   }
 
-  retry(id) {
+  retry(id, options) {
     const job = this.jobs.get(id);
     if (!job) return;
+    const requestedHost = cleanFailureHost(options && options.host);
+    const archivePath = job.archivePath || job.filePath;
     let archiveReady = false;
-    if (job.extractWarning && job.filePath && isArchivePath(job.filePath)) {
+    if (
+      (job.extractWarning || job.pendingExtraction) &&
+      archivePath &&
+      isArchivePath(archivePath)
+    ) {
       try {
-        archiveReady = fs.statSync(job.filePath).isFile();
+        archiveReady = fs.statSync(archivePath).isFile();
       } catch {
         archiveReady = false;
       }
@@ -411,21 +548,36 @@ class Downloader extends EventEmitter {
       job.extractDir = null;
       job.extractProgress = null;
       job.pendingExtraction = true;
+      job.archivePath = archivePath;
+      job.filePath = archivePath;
+      job.targetHost = null;
+      job.extractionOnly = true;
+      job.failures = [];
       this.update(job, {
         status: "pending",
         speed: 0,
         error: null,
+        filePath: archivePath,
+        archivePath,
         extractDir: null,
         extractProgress: null,
         extractWarning: null,
         pendingExtraction: true,
+        extractionOnly: true,
+        targetHost: null,
+        failures: [],
       });
       if (!this.queue.includes(id)) this.queue.push(id);
       this.pump();
       return;
     }
 
-    job.tried = [];
+    if (job.filePath && fs.existsSync(job.filePath + ".part")) {
+      try {
+        fs.unlinkSync(job.filePath + ".part");
+      } catch {}
+    }
+    job.tried = requestedHost ? job.tried : [];
     job.descriptor = null;
     job.received = 0;
     job.progress = 0;
@@ -433,21 +585,26 @@ class Downloader extends EventEmitter {
     job.extractProgress = null;
     job.extractWarning = null;
     job.pendingExtraction = false;
-    if (job.filePath && fs.existsSync(job.filePath + ".part")) {
-      try {
-        fs.unlinkSync(job.filePath + ".part");
-      } catch {}
-    }
+    job.archivePath = null;
+    job.filePath = null;
+    job.targetHost = requestedHost || null;
+    job.extractionOnly = false;
+    if (!requestedHost) job.failures = [];
     this.update(job, {
       status: "pending",
       speed: 0,
       total: null,
       progress: 0,
       error: null,
+      filePath: null,
+      archivePath: null,
       extractDir: null,
       extractProgress: null,
       extractWarning: null,
       pendingExtraction: false,
+      extractionOnly: false,
+      targetHost: requestedHost || null,
+      failures: requestedHost ? job.failures || [] : [],
     });
     if (!this.queue.includes(id)) this.queue.push(id);
     this.pump();
@@ -533,13 +690,15 @@ class Downloader extends EventEmitter {
       if (this.isRunCurrent(job, token)) update({ status: "paused", speed: 0 });
     };
 
+    const pendingArchive = job.archivePath || job.filePath;
     if (
       job.pendingExtraction &&
       !job.descriptor &&
-      job.filePath &&
-      isArchivePath(job.filePath) &&
-      fs.existsSync(job.filePath)
+      pendingArchive &&
+      isArchivePath(pendingArchive) &&
+      fs.existsSync(pendingArchive)
     ) {
+      job.filePath = pendingArchive;
       const dir = await this.ensureDir();
       if (stale()) return;
       if (job._pauseRequested) {
@@ -553,6 +712,15 @@ class Downloader extends EventEmitter {
         return;
       }
       update({ status: "completed", progress: 100, speed: 0, error: null });
+      return;
+    }
+
+    if (job.extractionOnly && job.pendingExtraction) {
+      update({
+        status: "failed",
+        speed: 0,
+        error: "The archive file is no longer available for extraction.",
+      });
       return;
     }
 
@@ -588,13 +756,29 @@ class Downloader extends EventEmitter {
 
     let game;
     try {
-      game = await resolveGame(job.input);
+      game = await this.resolveGame(job.input);
     } catch (error) {
       if (stale()) return;
       if (job._pauseRequested) {
         stopPaused();
         return;
       }
+      if (Array.isArray(error.failures)) {
+        for (const failure of error.failures) {
+          recordFailure(job, {
+            host: failure.host || "",
+            label: failure.label,
+            stage: "page",
+            message: failure.message || error.message,
+          });
+        }
+      }
+      recordFailure(job, {
+        host: "",
+        label: "Ryuugames",
+        stage: "page",
+        message: error.message || "Could not read the game page",
+      });
       throw error;
     }
     if (stale()) return;
@@ -603,34 +787,73 @@ class Downloader extends EventEmitter {
       return;
     }
 
+    if (Array.isArray(game.failures)) {
+      for (const failure of game.failures) {
+        recordFailure(job, {
+          host: failure.host || "",
+          label: failure.label,
+          stage: "page",
+          message: failure.message || "Could not resolve this mirror link",
+        });
+      }
+    }
+
     const ordered = this.orderMirrors(game.mirrors);
+    const requestedHost = cleanFailureHost(job.targetHost);
+    const eligible = requestedHost
+      ? ordered.filter(
+          (mirror) => cleanFailureHost(hostFromUrl(mirror.url) || mirror.host) === requestedHost
+        )
+      : ordered;
+
     update({
       title: game.title,
       sizeText: game.size,
-      mirrors: ordered.map((mirror) => ({
+      mirrors: eligible.map((mirror) => ({
         label: mirror.label,
         host: mirror.host,
         url: mirror.url,
       })),
     });
 
+    if (!eligible.length) {
+      const label = hostLabel(requestedHost) || requestedHost;
+      recordFailure(job, {
+        host: requestedHost,
+        label,
+        stage: "resolve",
+        message: "This mirror is no longer listed on the game page",
+      });
+      job.descriptor = null;
+      update({
+        status: "failed",
+        host: null,
+        speed: 0,
+        error: "The selected mirror is no longer available on the game page.",
+      });
+      return;
+    }
+
     const errors = [];
-    for (const mirror of ordered) {
+    for (const mirror of eligible) {
       if (stale()) return;
       if (job._pauseRequested) {
         stopPaused();
         return;
       }
       const label = hostLabel(mirror.host);
+      const mirrorHost = cleanFailureHost(hostFromUrl(mirror.url) || mirror.host);
+      let stage = "resolve";
       update({ host: label, status: "resolving", error: null });
       job.tried.push(label);
       try {
-        const descriptor = await resolveHost(mirror.url);
+        const descriptor = await this.resolveHost(mirror.url);
         if (stale()) return;
         if (job._pauseRequested) {
           stopPaused();
           return;
         }
+        stage = "download";
         job.descriptor = descriptor;
         update({ status: "downloading", host: label });
         await this.download(job, descriptor, token);
@@ -640,21 +863,30 @@ class Downloader extends EventEmitter {
           return;
         }
         job.descriptor = null;
+        clearHostFailures(job, mirrorHost);
         update({
           status: "completed",
           progress: 100,
           speed: 0,
           error: null,
+          failures: job.failures || [],
         });
         return;
       } catch (error) {
         if (stale()) return;
-        errors.push(label + ": " + error.message);
-        update({ error: error.message });
         if (job._pauseRequested) {
           stopPaused();
           return;
         }
+        const message = failureMessage(error.message, "Mirror failed");
+        recordFailure(job, {
+          host: mirrorHost,
+          label,
+          stage,
+          message,
+        });
+        errors.push(label + ": " + message);
+        update({ error: message, failures: job.failures || [] });
       }
     }
 
@@ -678,21 +910,32 @@ class Downloader extends EventEmitter {
     };
 
     update({ status: "resolving", error: null, speed: 0 });
+    const directHost = cleanFailureHost(hostFromUrl(job.input));
+    const host = hostLabel(directHost) || "Direct link";
 
     let descriptor;
     try {
-      descriptor = await resolveHost(job.input);
+      descriptor = await this.resolveHost(job.input);
     } catch (error) {
       if (stale()) return;
       if (job._pauseRequested) {
         stopPaused();
         return;
       }
+      const message = failureMessage(error.message, "Could not resolve the link");
+      recordFailure(job, {
+        host: directHost,
+        label: host,
+        stage: "resolve",
+        message,
+      });
       log.warn("Direct link failed: " + job.id, error);
       update({
         status: "failed",
+        host,
         speed: 0,
-        error: error.message || "Could not resolve the link",
+        error: message,
+        failures: job.failures || [],
       });
       return;
     }
@@ -703,7 +946,6 @@ class Downloader extends EventEmitter {
       return;
     }
 
-    const host = hostLabel(hostFromUrl(job.input));
     const title = descriptor.filename || nameFromUrl(job.input) || host;
     job.descriptor = descriptor;
     update({ title, host, status: "downloading", error: null, speed: 0 });
@@ -716,19 +958,35 @@ class Downloader extends EventEmitter {
         return;
       }
       job.descriptor = null;
-      update({ status: "completed", progress: 100, speed: 0, error: null });
+      clearHostFailures(job, directHost);
+      update({
+        status: "completed",
+        progress: 100,
+        speed: 0,
+        error: null,
+        failures: job.failures || [],
+      });
     } catch (error) {
       if (stale()) return;
       if (job._pauseRequested) {
         stopPaused();
         return;
       }
+      const message = failureMessage(error.message, "Download failed");
+      recordFailure(job, {
+        host: directHost,
+        label: host,
+        stage: "download",
+        message,
+      });
       job.descriptor = null;
       log.warn("Direct download failed: " + job.id, error);
       update({
         status: "failed",
+        host,
         speed: 0,
-        error: error.message || "Download failed",
+        error: message,
+        failures: job.failures || [],
       });
     }
   }
@@ -763,7 +1021,7 @@ class Downloader extends EventEmitter {
   }
 
   async extractIfArchive(job, dir, token) {
-    const archivePath = job.filePath;
+    const archivePath = job.archivePath || job.filePath;
     if (!archivePath || !isArchivePath(archivePath)) return;
 
     try {
@@ -773,6 +1031,7 @@ class Downloader extends EventEmitter {
       return;
     }
     if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
+    job.archivePath = archivePath;
 
     const baseName =
       sanitizeName(
@@ -788,6 +1047,7 @@ class Downloader extends EventEmitter {
       status: "extracting",
       speed: 0,
       error: null,
+      archivePath,
       extractDir: targetDir,
       extractProgress: 0,
       extractWarning: null,
@@ -1156,9 +1416,11 @@ class Downloader extends EventEmitter {
       throw new Error("Paused");
     }
     job.filePath = target;
+    job.archivePath = target;
     job.filename = path.basename(target);
     this.updateRun(job, token, {
       filePath: job.filePath,
+      archivePath: target,
       filename: job.filename,
       progress: 100,
       speed: 0,

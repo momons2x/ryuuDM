@@ -12,6 +12,7 @@ const {
   parseGamePost,
   parseMirrorSections,
   getGameDetails,
+  getGameSource,
 } = require("../src/main/ryuugames");
 
 function button(key, label) {
@@ -188,6 +189,28 @@ assert.deepEqual(
     [],
     "a tag lookup failure keeps the rest of the details"
   );
+
+  const sourceCalls = [];
+  stubHandler = async (url) => {
+    sourceCalls.push(url);
+    if (/\/tags\?/.test(url)) throw new Error("source checks must not fetch tags");
+    if (/\/posts(?:\/|\?)/.test(url)) {
+      return { status: 200, text: JSON.stringify(post) };
+    }
+    throw new Error("Unexpected URL " + url);
+  };
+  const source = await getGameSource({
+    url: "https://www.ryuugames.com/test-game/",
+  });
+  assert.equal(source.postId, 171835);
+  assert.equal(source.title, "[ENG] Test Game & More");
+  assert.equal(source.modifiedAt, "2026-11-24T09:00:00");
+  assert.equal(source.size, "856 MB");
+  assert.equal(
+    source.cover,
+    "https://www.ryuugames.com/wp-content/uploads/2026/11/cover.jpg"
+  );
+  assert.equal(sourceCalls.length, 1, "source checks use only the post endpoint");
 
   curl.httpGetText = originalGetText;
   console.log("PASS game details");

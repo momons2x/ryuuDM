@@ -403,6 +403,29 @@ async function getGameDetails(input) {
   return { ...details, tags };
 }
 
+async function getGameSource(input) {
+  let safe = {};
+  if (typeof input === "string") safe = { url: input };
+  else if (input && typeof input === "object") safe = input;
+
+  const postId = Number(safe.postId) || 0;
+  const pageUrl = safe.url ? normalizeUrl(safe.url) : "";
+  if (!pageUrl && !(Number.isInteger(postId) && postId > 0)) {
+    throw new Error("Game link is missing");
+  }
+
+  const post = await fetchPost(postId, pageUrl);
+  const details = parseGamePost(post);
+
+  return {
+    postId: Number(post.id) || details.id || (Number.isInteger(postId) ? postId : 0),
+    title: details.title,
+    modifiedAt: String((post && post.modified) || "").trim(),
+    size: details.size || "",
+    cover: details.cover || "",
+  };
+}
+
 async function resolveGame(rawUrl, { onProgress } = {}) {
   const pageUrl = normalizeUrl(rawUrl);
   if (onProgress) onProgress("Opening page");
@@ -423,6 +446,7 @@ async function resolveGame(rawUrl, { onProgress } = {}) {
   const size = parseSize(page.text);
 
   const mirrors = [];
+  const failures = [];
   const seen = new Set();
   for (const button of buttons) {
     if (onProgress) onProgress("Resolving " + button.label);
@@ -439,11 +463,18 @@ async function resolveGame(rawUrl, { onProgress } = {}) {
         { referer: pageUrl }
       );
       hostUrl = parseHostField(response.text);
+      if (!hostUrl) throw new Error("The mirror link was empty");
     } catch (error) {
-      hostUrl = null;
+      failures.push({
+        label: button.label || "Mirror",
+        host: "",
+        stage: "page",
+        message: (error && error.message) || "Could not resolve this mirror link",
+      });
+      continue;
     }
 
-    if (!hostUrl || seen.has(hostUrl)) continue;
+    if (seen.has(hostUrl)) continue;
     seen.add(hostUrl);
     mirrors.push({
       label: button.label,
@@ -455,15 +486,18 @@ async function resolveGame(rawUrl, { onProgress } = {}) {
   }
 
   if (!mirrors.length) {
-    throw new Error("Mirror links could not be resolved");
+    const error = new Error("Mirror links could not be resolved");
+    error.failures = failures;
+    throw error;
   }
 
-  return { pageUrl, title, size, mirrors };
+  return { pageUrl, title, size, mirrors, failures };
 }
 
 module.exports = {
   resolveGame,
   getGameDetails,
+  getGameSource,
   normalizeUrl,
   parseTitle,
   parseSize,

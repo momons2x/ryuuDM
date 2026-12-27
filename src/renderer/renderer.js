@@ -43,6 +43,24 @@ const state = {
     emptyAction: "none",
     favoriteEmptyAction: "none",
     presetSaving: false,
+    favoriteSignature: "",
+  },
+  collection: {
+    loaded: false,
+    loading: false,
+    failed: false,
+    items: [],
+    ticket: 0,
+    emptyAction: "browse",
+  },
+  savedCheck: {
+    running: false,
+    total: 0,
+    checked: 0,
+    changed: 0,
+    failed: 0,
+    failedTargets: 0,
+    started: false,
   },
   tagsSearch: {
     results: [],
@@ -130,7 +148,24 @@ const els = {
   viewHome: document.getElementById("view-home"),
   viewQueue: document.getElementById("view-queue"),
   viewLibrary: document.getElementById("view-library"),
+  viewCollection: document.getElementById("view-collection"),
   viewGame: document.getElementById("view-game"),
+  collectionSummary: document.getElementById("collection-summary"),
+  collectionCheck: document.getElementById("collection-check"),
+  collectionRetryFailed: document.getElementById("collection-retry-failed"),
+  collectionStatus: document.getElementById("collection-status"),
+  collectionError: document.getElementById("collection-error"),
+  collectionLoad: document.getElementById("collection-load"),
+  collectionEmpty: document.getElementById("collection-empty"),
+  collectionEmptyTitle: document.getElementById("collection-empty-title"),
+  collectionEmptyBody: document.getElementById("collection-empty-body"),
+  collectionEmptyAction: document.getElementById("collection-empty-action"),
+  collectionList: document.getElementById("collection-list"),
+  favoritesWatch: document.getElementById("favorites-watch"),
+  favoritesWatchStatus: document.getElementById("favorites-watch-status"),
+  favoritesCheck: document.getElementById("favorites-check"),
+  favoritesRetryFailed: document.getElementById("favorites-retry-failed"),
+  favoritesWatchError: document.getElementById("favorites-watch-error"),
   gameBack: document.getElementById("game-back"),
   gameCover: document.getElementById("game-cover"),
   gameCoverEmpty: document.getElementById("game-cover-empty"),
@@ -235,6 +270,12 @@ const STATUS_LABELS = {
   completed: "Done",
   failed: "Failed",
   unsupported: "Not supported",
+};
+
+const FAILURE_STAGE_LABELS = {
+  page: "Game page",
+  resolve: "Mirror link",
+  download: "Download",
 };
 
 const HOST_ORDER_FALLBACK = [
@@ -367,11 +408,80 @@ function rowParts(el) {
     fill: el.querySelector(".progress-fill"),
     progressText: el.querySelector(".progress-text"),
     error: el.querySelector(".job-error"),
+    failuresWrap: el.querySelector(".job-failures-wrap"),
+    failures: el.querySelector(".job-failures"),
     pause: el.querySelector('[data-action="pause"]'),
     retry: el.querySelector('[data-action="retry"]'),
     folder: el.querySelector('[data-action="folder"]'),
     remove: el.querySelector('[data-action="remove"]'),
   };
+}
+
+function renderJobFailures(parts, job) {
+  const failures =
+    ["failed", "unsupported"].includes(job.status) && Array.isArray(job.failures)
+      ? job.failures.filter((failure) => failure && typeof failure === "object")
+      : [];
+  if (!failures.length) {
+    parts.failuresWrap.hidden = true;
+    parts.failuresWrap.dataset.signature = "";
+    parts.failures.textContent = "";
+    return;
+  }
+
+  const signature = JSON.stringify(
+    failures.map((failure) => [
+      failure.host || "",
+      failure.label || "",
+      failure.stage || "",
+      failure.message || "",
+    ])
+  );
+  if (parts.failuresWrap.dataset.signature === signature) return;
+  parts.failuresWrap.dataset.signature = signature;
+  parts.failuresWrap.hidden = false;
+  parts.failures.textContent = "";
+
+  for (const failure of failures) {
+    const item = document.createElement("li");
+    item.className = "job-failure";
+
+    const head = document.createElement("div");
+    head.className = "job-failure-head";
+
+    const name = document.createElement("span");
+    name.className = "job-failure-name";
+    name.textContent = failure.label || failure.host || "Mirror";
+
+    const stage = document.createElement("span");
+    stage.className = "job-failure-stage";
+    stage.textContent =
+      FAILURE_STAGE_LABELS[failure.stage] || failure.stage || "Attempt";
+
+    head.append(name, stage);
+
+    const message = document.createElement("p");
+    message.className = "job-failure-message";
+    message.textContent = failure.message || "The attempt failed.";
+
+    item.append(head, message);
+
+    if (failure.host) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "btn btn-small";
+      retry.dataset.action = "retry-host";
+      retry.dataset.host = failure.host;
+      retry.textContent = "Retry this host";
+      retry.setAttribute(
+        "aria-label",
+        "Retry this host: " + (failure.label || failure.host)
+      );
+      item.appendChild(retry);
+    }
+
+    parts.failures.appendChild(item);
+  }
 }
 
 function updateRow(el, job) {
@@ -478,6 +588,8 @@ function updateRow(el, job) {
     parts.error.textContent = "";
   }
 
+  renderJobFailures(parts, job);
+
   const busy =
     job.status === "downloading" ||
     job.status === "resolving" ||
@@ -488,7 +600,15 @@ function updateRow(el, job) {
   parts.pause.disabled = false;
 
   parts.retry.hidden = !["failed", "unsupported", "completed"].includes(job.status);
-  parts.retry.textContent = job.extractWarning ? "Retry extract" : "Retry";
+  const failedWithReason =
+    ["failed", "unsupported"].includes(job.status) &&
+    Array.isArray(job.failures) &&
+    job.failures.length > 0;
+  parts.retry.textContent = job.extractWarning
+    ? "Retry extract"
+    : failedWithReason
+      ? "Retry all"
+      : "Retry";
   parts.folder.hidden = job.status !== "completed";
   parts.remove.disabled = false;
 }
@@ -623,6 +743,31 @@ function favoriteList() {
   return Array.isArray(list) ? list : [];
 }
 
+function favoriteWatchSignature(list) {
+  const entries = Array.isArray(list) ? list : [];
+  return entries
+    .map((entry) =>
+      [
+        entry.url || "",
+        entry.postId || 0,
+        entry.lastCheckedAt || 0,
+        entry.updateAvailable ? 1 : 0,
+        entry.updateReason || "",
+        entry.latestModifiedAt || "",
+        entry.latestSize || "",
+        entry.lastCheckError || "",
+        entry.sourceModifiedAt || "",
+      ].join("~")
+    )
+    .join("|");
+}
+
+function favoriteBaselineTime(updatedAt) {
+  const text = String(updatedAt || "").trim();
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  return match ? match[1] : "";
+}
+
 function favoriteForUrl(url) {
   const target = normalizeGameUrl(url);
   if (!target) return null;
@@ -632,16 +777,27 @@ function favoriteForUrl(url) {
 function favoriteFromItem(item, details) {
   const info = details && typeof details === "object" ? details : {};
   const postId = Number(item.postId) || Number(info.id) || 0;
+  const updatedAt = String(item.updatedAt || "").trim();
+  const title = String(info.title || item.title || "Game").trim().slice(0, 300);
   return {
     url: item.url,
     postId: postId > 0 ? Math.round(postId) : 0,
-    title: String(info.title || item.title || "Game").trim().slice(0, 300),
+    title,
     image: String(info.cover || item.image || "").trim().slice(0, 1000),
     languages: Array.isArray(item.languages) ? [...item.languages] : [],
-    updatedAt: String(item.updatedAt || "").trim(),
+    updatedAt,
     updatedLabel: String(item.updatedLabel || "").trim(),
     views: Math.max(0, Number(item.views) || 0),
     addedAt: Date.now(),
+    sourceModifiedAt: favoriteBaselineTime(updatedAt),
+    sourceSize: "",
+    sourceTitle: title,
+    lastCheckedAt: 0,
+    lastCheckError: "",
+    updateAvailable: false,
+    updateReason: "",
+    latestModifiedAt: "",
+    latestSize: "",
   };
 }
 
@@ -715,6 +871,8 @@ async function toggleFavorite(item, details) {
 
   try {
     state.settings = await api.updateSettings({ favorites: next });
+    state.library.favoriteSignature = favoriteWatchSignature(state.settings.favorites);
+    renderSavedCheckUI();
     if (state.library.mode === "favorites") renderFavoritesMode();
     if (state.view === "game") {
       setGameNote(existing ? "Removed from favorites." : "Saved to favorites.", "ok");
@@ -747,6 +905,12 @@ function formatGameDate(iso, fallback) {
   }
   if (fallback) return fallback.replace(/^Updated\s*\u00b7\s*/i, "");
   return "";
+}
+
+function formatTimestamp(ms) {
+  const number = Number(ms);
+  if (!Number.isFinite(number) || number <= 0) return "";
+  return gameDateFormatter.format(new Date(number));
 }
 
 function gameMeta(item) {
@@ -1241,10 +1405,14 @@ function createGameCard(item) {
 
   const art = node.querySelector(".game-art");
   const img = node.querySelector("img");
+  const hasWatchBadge =
+    (item.updateAvailable && item.updateReason) || Boolean(item.lastCheckError);
   if (item.image) {
     img.src = item.image;
+    img.hidden = false;
   } else {
-    art.hidden = true;
+    img.hidden = true;
+    art.hidden = !hasWatchBadge;
   }
 
   const badges = node.querySelector(".game-badges");
@@ -1253,6 +1421,23 @@ function createGameCard(item) {
     badges.textContent = item.languages.join(" \u00b7 ");
   } else {
     badges.hidden = true;
+  }
+
+  const updateBadge = node.querySelector(".game-update-badge");
+  if (updateBadge) {
+    if (item.updateAvailable && item.updateReason) {
+      updateBadge.hidden = false;
+      updateBadge.dataset.kind = "update";
+      updateBadge.textContent = "Update available";
+    } else if (item.lastCheckError) {
+      updateBadge.hidden = false;
+      updateBadge.dataset.kind = "error";
+      updateBadge.textContent = "Check failed";
+    } else {
+      updateBadge.hidden = true;
+      updateBadge.removeAttribute("data-kind");
+      updateBadge.textContent = "";
+    }
   }
 
   const add = node.querySelector(".game-add");
@@ -1409,6 +1594,12 @@ function favoriteItems() {
     updatedLabel: entry.updatedLabel || "",
     views: Number(entry.views) || 0,
     addedAt: Number(entry.addedAt) || 0,
+    updateAvailable: Boolean(entry.updateAvailable && entry.updateReason),
+    updateReason: entry.updateReason || "",
+    latestModifiedAt: entry.latestModifiedAt || "",
+    latestSize: entry.latestSize || "",
+    lastCheckedAt: Number(entry.lastCheckedAt) || 0,
+    lastCheckError: entry.lastCheckError || "",
   }));
 }
 
@@ -1422,6 +1613,7 @@ function syncLibraryModeUI() {
   els.viewLibrary.classList.toggle("favorites-mode-active", favorites);
   els.favoritesMode.setAttribute("aria-pressed", favorites ? "true" : "false");
   els.favoritesMode.textContent = favorites ? "All games" : "Favorites";
+  els.favoritesWatch.hidden = !favorites;
   els.filtersOpen.hidden = favorites;
   if (favorites) {
     els.viewLibrary.classList.remove("filters-open");
@@ -1434,6 +1626,7 @@ function syncLibraryModeUI() {
   const popular = els.gameSort.querySelector('option[value="popular7"]');
   if (newest) newest.textContent = favorites ? "Recently saved" : "Newest";
   if (popular) popular.textContent = favorites ? "Most viewed" : "7 Days Popular";
+  renderSavedCheckUI();
 }
 
 function renderFavoritesMode() {
@@ -1499,6 +1692,493 @@ function renderFavoritesMode() {
       els.gameClear.textContent = "Clear search";
       els.gameClear.hidden = false;
       library.emptyAction = "favoriteQuery";
+    }
+  }
+}
+
+function clearCollectionError() {
+  els.collectionError.hidden = true;
+  els.collectionError.textContent = "";
+}
+
+function showCollectionError(message) {
+  els.collectionError.hidden = false;
+  els.collectionError.textContent = cleanErrorMessage(
+    message,
+    "Could not update your Library."
+  );
+}
+
+function clearSavedCheckErrors() {
+  els.collectionError.hidden = true;
+  els.collectionError.textContent = "";
+  els.favoritesWatchError.hidden = true;
+  els.favoritesWatchError.textContent = "";
+}
+
+function showSavedCheckError(message) {
+  const text = cleanErrorMessage(message, "Could not check for changes.");
+  els.collectionError.hidden = false;
+  els.collectionError.textContent = text;
+  els.favoritesWatchError.hidden = false;
+  els.favoritesWatchError.textContent = text;
+}
+
+function savedCheckFailureCount() {
+  const keys = new Set();
+  for (const entry of state.collection.items) {
+    if (entry && entry.lastCheckError) keys.add(entry.key || linkKey(entry.input));
+  }
+  for (const favorite of favoriteList()) {
+    if (favorite && favorite.lastCheckError) keys.add(linkKey(favorite.url));
+  }
+  return keys.size;
+}
+
+function savedCheckStatusText() {
+  const check = state.savedCheck;
+  if (check.running) {
+    if (!check.total) return "Starting the check...";
+    const position = Math.min(check.total, (Number(check.checked) || 0) + 1);
+    const parts = ["Checking " + position + " of " + check.total];
+    if (check.changed) {
+      parts.push(check.changed + (check.changed === 1 ? " update" : " updates"));
+    }
+    if (check.failed) parts.push(check.failed + " failed");
+    return parts.join(" \u00b7 ");
+  }
+
+  if (check.started) {
+    if (!check.total) return "There were no game pages to check.";
+    const parts = ["Checked " + check.total];
+    if (check.changed) {
+      parts.push(
+        check.changed + (check.changed === 1 ? " update found" : " updates found")
+      );
+    } else {
+      parts.push("no updates found");
+    }
+    if (check.failed) parts.push(check.failed + " failed");
+    return parts.join(" \u00b7 ");
+  }
+
+  const failures = Math.max(
+    savedCheckFailureCount(),
+    Number(state.savedCheck.failedTargets) || 0
+  );
+  if (failures) {
+    return (
+      failures +
+      (failures === 1
+        ? " source could not be checked."
+        : " sources could not be checked.")
+    );
+  }
+  return "No checks yet.";
+}
+
+function renderSavedCheckUI() {
+  const running = Boolean(state.savedCheck.running);
+  const status = savedCheckStatusText();
+  els.collectionStatus.textContent = status;
+  els.favoritesWatchStatus.textContent = status;
+
+  for (const button of [els.collectionCheck, els.favoritesCheck]) {
+    button.disabled = running;
+    button.textContent = running ? "Checking..." : "Check for changes";
+  }
+
+  const failures = Math.max(
+    savedCheckFailureCount(),
+    Number(state.savedCheck.failedTargets) || 0,
+    state.savedCheck.started ? Number(state.savedCheck.failed) || 0 : 0
+  );
+  const showRetry = !running && failures > 0;
+  for (const button of [els.collectionRetryFailed, els.favoritesRetryFailed]) {
+    button.hidden = !showRetry;
+    button.disabled = running;
+  }
+}
+
+function collectionAvailability(entry) {
+  const stateName = entry && entry.availability ? entry.availability.state : "";
+  if (stateName === "ready") return { label: "Ready", kind: "ready" };
+  if (stateName === "needs-extraction") {
+    return { label: "Needs extraction", kind: "pending" };
+  }
+  return { label: "Files missing", kind: "missing" };
+}
+
+function collectionUpdateText(entry) {
+  const reason = entry.updateReason;
+  if (reason === "modified") {
+    const date = formatGameDate(entry.latestModifiedAt);
+    return date ? "Game page updated " + date + "." : "The game page was updated.";
+  }
+  if (reason === "post") return "The game page now points to a different post.";
+  if (reason === "size") {
+    return entry.latestSize
+      ? "Listed size changed to " + entry.latestSize + "."
+      : "The listed size changed.";
+  }
+  if (reason === "title") return "The game title changed on the page.";
+  return "The game page changed.";
+}
+
+function collectionMetaText(entry) {
+  const parts = [];
+  const host = entry.host || entry.sourceHost;
+  if (host) parts.push(host);
+  const size = entry.sizeText || entry.sourceSize;
+  if (size) parts.push(size);
+  const downloaded = formatTimestamp(entry.downloadedAt);
+  if (downloaded) parts.push("Downloaded " + downloaded);
+  if (entry.lastCheckedAt) {
+    parts.push("Checked " + formatTimestamp(entry.lastCheckedAt));
+  } else if (entry.sourcePage) {
+    parts.push("Not checked yet");
+  }
+  return parts.join(" \u00b7 ");
+}
+
+function collectionSummaryText(entries, loaded) {
+  if (!loaded) return "Your finished downloads appear here.";
+  if (!entries.length) return "No downloaded games yet.";
+  const parts = [entries.length + (entries.length === 1 ? " game" : " games")];
+  const updates = entries.filter((entry) => entry.updateAvailable).length;
+  const needExtract = entries.filter(
+    (entry) => entry.availability && entry.availability.state === "needs-extraction"
+  ).length;
+  const missing = entries.filter(
+    (entry) => entry.availability && entry.availability.state === "missing"
+  ).length;
+  if (updates) parts.push(updates + (updates === 1 ? " update" : " updates"));
+  if (needExtract) {
+    parts.push(
+      needExtract + (needExtract === 1 ? " needs extraction" : " need extraction")
+    );
+  }
+  if (missing) parts.push(missing + " missing");
+  return parts.join(" \u00b7 ");
+}
+
+function collectionActionButton(label, action, key, ariaLabel, extraClass) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn btn-small" + (extraClass ? " " + extraClass : "");
+  button.dataset.collectionAction = action;
+  button.dataset.key = key;
+  button.textContent = label;
+  button.setAttribute("aria-label", ariaLabel || label);
+  return button;
+}
+
+function createCollectionItem(entry) {
+  const key = entry.key || linkKey(entry.input);
+  const title = entry.title || "Game";
+  const availability = collectionAvailability(entry);
+
+  const item = document.createElement("li");
+  item.className = "collection-item";
+  item.dataset.key = key;
+
+  const cover = document.createElement("div");
+  cover.className = "collection-cover";
+  if (entry.cover) {
+    const image = document.createElement("img");
+    image.src = entry.cover;
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.width = 160;
+    image.height = 90;
+    cover.appendChild(image);
+  } else {
+    cover.classList.add("is-empty");
+    const placeholder = document.createElement("span");
+    placeholder.className = "collection-cover-empty";
+    placeholder.textContent = "No cover";
+    cover.appendChild(placeholder);
+  }
+
+  const body = document.createElement("div");
+  body.className = "collection-body";
+
+  const top = document.createElement("div");
+  top.className = "collection-item-top";
+  const heading = document.createElement("h3");
+  heading.className = "collection-item-title";
+  heading.textContent = title;
+
+  const badges = document.createElement("div");
+  badges.className = "collection-badges";
+
+  const availabilityBadge = document.createElement("span");
+  availabilityBadge.className = "state-badge";
+  availabilityBadge.dataset.state = availability.kind;
+  availabilityBadge.textContent = availability.label;
+  badges.appendChild(availabilityBadge);
+
+  if (entry.updateAvailable && entry.updateReason) {
+    const updateBadge = document.createElement("span");
+    updateBadge.className = "state-badge";
+    updateBadge.dataset.state = "update";
+    updateBadge.textContent = "Update available";
+    badges.appendChild(updateBadge);
+  }
+  top.append(heading, badges);
+
+  const meta = document.createElement("p");
+  meta.className = "collection-meta";
+  meta.textContent = collectionMetaText(entry);
+  body.append(top, meta);
+
+  if (entry.updateAvailable && entry.updateReason) {
+    const update = document.createElement("p");
+    update.className = "collection-update";
+    update.textContent = collectionUpdateText(entry);
+    body.appendChild(update);
+  }
+
+  if (entry.extractWarning) {
+    const warning = document.createElement("p");
+    warning.className = "collection-note";
+    warning.textContent = entry.extractWarning;
+    body.appendChild(warning);
+  }
+
+  if (entry.lastCheckError) {
+    const error = document.createElement("p");
+    error.className = "collection-check-error";
+    error.textContent = "Check failed: " + entry.lastCheckError;
+    body.appendChild(error);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "collection-item-actions";
+  if (availability.kind !== "missing") {
+    actions.appendChild(
+      collectionActionButton(
+        "Open folder",
+        "folder",
+        key,
+        "Open folder for " + title
+      )
+    );
+  }
+  if (availability.kind === "pending") {
+    actions.appendChild(
+      collectionActionButton("Extract", "extract", key, "Extract " + title)
+    );
+  }
+  if (entry.sourcePage) {
+    actions.appendChild(
+      collectionActionButton(
+        "Open page",
+        "source",
+        key,
+        "Open game page for " + title
+      )
+    );
+  }
+  actions.appendChild(
+    collectionActionButton(
+      "Remove",
+      "remove",
+      key,
+      "Remove " + title + " from Library",
+      "btn-danger"
+    )
+  );
+  body.appendChild(actions);
+
+  item.append(cover, body);
+  return item;
+}
+
+function renderCollection() {
+  const collection = state.collection;
+  els.collectionLoad.hidden = !collection.loading;
+  els.collectionLoad.textContent = collection.loading ? "Loading your Library..." : "";
+  els.collectionSummary.textContent = collectionSummaryText(
+    collection.items,
+    collection.loaded
+  );
+
+  els.collectionList.textContent = "";
+  const fragment = document.createDocumentFragment();
+  for (const entry of collection.items) {
+    fragment.appendChild(createCollectionItem(entry));
+  }
+  els.collectionList.appendChild(fragment);
+
+  const showEmpty =
+    !collection.loading &&
+    collection.items.length === 0 &&
+    (collection.loaded || collection.failed);
+  els.collectionEmpty.hidden = !showEmpty;
+  if (showEmpty) {
+    if (collection.failed && !collection.loaded) {
+      els.collectionEmptyTitle.textContent = "Could not load your Library";
+      els.collectionEmptyBody.textContent =
+        "Check your connection or try again.";
+      els.collectionEmptyAction.textContent = "Try again";
+      collection.emptyAction = "retry";
+    } else {
+      els.collectionEmptyTitle.textContent = "No downloads yet";
+      els.collectionEmptyBody.textContent =
+        "Finished downloads show up here with their files and update status.";
+      els.collectionEmptyAction.textContent = "Browse the catalog";
+      collection.emptyAction = "browse";
+    }
+  }
+
+  renderSavedCheckUI();
+}
+
+async function loadCollection() {
+  const collection = state.collection;
+  const ticket = ++collection.ticket;
+  collection.loading = true;
+  clearCollectionError();
+  renderCollection();
+
+  try {
+    const items = await api.getLibrary();
+    if (ticket !== collection.ticket) return;
+    collection.items = Array.isArray(items) ? items : [];
+    collection.loaded = true;
+    collection.failed = false;
+  } catch (error) {
+    if (ticket !== collection.ticket) return;
+    collection.failed = true;
+    showCollectionError(
+      cleanErrorMessage(error && error.message, "Could not load your Library.")
+    );
+  } finally {
+    if (ticket === collection.ticket) {
+      collection.loading = false;
+      renderCollection();
+    }
+  }
+}
+
+function applySavedUpdatePayload(payload) {
+  if (!payload || typeof payload !== "object") return;
+
+  let favoritesChanged = false;
+  if (Array.isArray(payload.favorites)) {
+    const signature = favoriteWatchSignature(payload.favorites);
+    favoritesChanged = signature !== state.library.favoriteSignature;
+    state.library.favoriteSignature = signature;
+    if (state.settings) {
+      state.settings = { ...state.settings, favorites: payload.favorites };
+    } else {
+      state.settings = { favorites: payload.favorites };
+    }
+  }
+
+  const check = payload.check;
+  if (check && typeof check === "object") {
+    const wasRunning = Boolean(state.savedCheck.running);
+    if (check.running && !wasRunning) clearSavedCheckErrors();
+    state.savedCheck = {
+      ...state.savedCheck,
+      ...check,
+      started: Boolean(
+        state.savedCheck.started || check.running || check.total || check.checked
+      ),
+    };
+  }
+
+  renderSavedCheckUI();
+  syncFavoriteButtons();
+  if (state.view === "game") renderGameFavorite();
+  if (
+    favoritesChanged &&
+    state.library.mode === "favorites" &&
+    state.view === "library"
+  ) {
+    renderFavoritesMode();
+  }
+  if (state.view === "collection" && !state.savedCheck.running) {
+    loadCollection();
+  }
+}
+
+async function requestSavedCheck(retryFailed) {
+  if (state.savedCheck.running) return;
+  clearSavedCheckErrors();
+  state.savedCheck = {
+    ...state.savedCheck,
+    running: true,
+    total: 0,
+    checked: 0,
+    changed: 0,
+    failed: 0,
+    started: true,
+  };
+  renderSavedCheckUI();
+
+  try {
+    const result = await api.checkLibraryUpdates({ retryFailed: Boolean(retryFailed) });
+    if (result && typeof result === "object") {
+      state.savedCheck = {
+        ...state.savedCheck,
+        ...result,
+        running: false,
+        started: true,
+      };
+    }
+    renderSavedCheckUI();
+    if (state.view === "collection" && !state.collection.loading) {
+      loadCollection();
+    }
+  } catch (error) {
+    state.savedCheck = { ...state.savedCheck, running: false };
+    showSavedCheckError(
+      cleanErrorMessage(error && error.message, "Could not check for changes.")
+    );
+    renderSavedCheckUI();
+  }
+}
+
+async function handleCollectionAction(button) {
+  const key = button.dataset.key;
+  const action = button.dataset.collectionAction;
+  if (!key || !action) return;
+  const entry = state.collection.items.find((candidate) => candidate.key === key);
+  const title = (entry && entry.title) || "this game";
+  clearCollectionError();
+  button.disabled = true;
+
+  try {
+    if (action === "folder") {
+      const opened = await api.openLibraryFolder(key);
+      if (!opened) {
+        throw new Error("Could not open the folder. The file may have moved.");
+      }
+    } else if (action === "source") {
+      const opened = await api.openLibrarySource(key);
+      if (!opened) throw new Error("Could not open the game page.");
+    } else if (action === "extract") {
+      await api.extractLibraryEntry(key);
+      button.textContent = "Queued";
+      els.footerStatus.textContent =
+        "Added " + title + " to the queue for extraction.";
+    } else if (action === "remove") {
+      const removed = await api.removeLibraryEntry(key);
+      if (!removed) throw new Error("That game is no longer in your Library.");
+      els.footerStatus.textContent = "Removed " + title + " from your Library.";
+      await loadCollection();
+    }
+  } catch (error) {
+    showCollectionError(
+      cleanErrorMessage(error && error.message, "Could not update your Library.")
+    );
+  } finally {
+    if (button.isConnected && button.textContent !== "Queued") {
+      button.disabled = false;
     }
   }
 }
@@ -2432,7 +3112,13 @@ async function loadBlacklistResults(query) {
 }
 
 function setView(name, { focus = true, autoLoad = true } = {}) {
-  if (name !== "home" && name !== "queue" && name !== "library" && name !== "game") {
+  if (
+    name !== "home" &&
+    name !== "queue" &&
+    name !== "library" &&
+    name !== "collection" &&
+    name !== "game"
+  ) {
     return;
   }
   state.view = name;
@@ -2449,6 +3135,7 @@ function setView(name, { focus = true, autoLoad = true } = {}) {
   els.viewHome.hidden = name !== "home";
   els.viewQueue.hidden = name !== "queue";
   els.viewLibrary.hidden = name !== "library";
+  els.viewCollection.hidden = name !== "collection";
   els.viewGame.hidden = name !== "game";
 
   if (name === "game") return;
@@ -2465,6 +3152,14 @@ function setView(name, { focus = true, autoLoad = true } = {}) {
       loadLibrary({ reset: true });
     }
     if (focus) els.gameQuery.focus();
+  } else if (name === "collection") {
+    renderSavedCheckUI();
+    if (autoLoad && !state.collection.loaded && !state.collection.loading) {
+      loadCollection();
+    } else {
+      renderCollection();
+    }
+    if (focus) els.collectionCheck.focus();
   } else if (focus) {
     els.links.focus();
   }
@@ -2753,6 +3448,7 @@ async function saveDownloadSettingsFromUI() {
 
 async function loadSettings() {
   state.settings = await api.getSettings();
+  state.library.favoriteSignature = favoriteWatchSignature(state.settings.favorites);
   applyTheme(state.settings.theme);
   els.downloadDir.value = state.settings.downloadDir || "";
   renderDownloadSettings();
@@ -2895,6 +3591,8 @@ els.jobList.addEventListener("click", async (event) => {
       else await api.pauseJob(id);
     } else if (action === "retry") {
       await api.retryJob(id);
+    } else if (action === "retry-host") {
+      await api.retryJob(id, { host: button.dataset.host });
     } else if (action === "folder") {
       await api.openFolder(id);
     } else if (action === "remove") {
@@ -2949,6 +3647,32 @@ els.queueClearFinished.addEventListener("click", () =>
 els.favoritesMode.addEventListener("click", () => {
   if (state.library.mode === "favorites") exitFavoritesMode();
   else enterFavoritesMode();
+});
+
+els.collectionCheck.addEventListener("click", () => requestSavedCheck(false));
+els.collectionRetryFailed.addEventListener("click", () => requestSavedCheck(true));
+els.favoritesCheck.addEventListener("click", () => requestSavedCheck(false));
+els.favoritesRetryFailed.addEventListener("click", () => requestSavedCheck(true));
+
+els.collectionList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-collection-action]");
+  if (!button || button.disabled) return;
+  handleCollectionAction(button);
+});
+
+els.collectionEmptyAction.addEventListener("click", () => {
+  if (state.collection.emptyAction === "retry") {
+    loadCollection();
+    return;
+  }
+  openLibrary({
+    query: "",
+    sort: "updated",
+    categories: [],
+    tags: [],
+    tagMatch: "all",
+    minViews: 0,
+  });
 });
 
 els.gameDetailTags.addEventListener("click", (event) => {
@@ -3473,6 +4197,8 @@ api.onJobs((jobs) => {
   syncAddButtons();
   if (state.view === "game") renderGameActions();
 });
+
+api.onLibraryUpdate(applySavedUpdatePayload);
 
 renderQuickPaths();
 syncFilterControls();

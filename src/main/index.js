@@ -15,7 +15,14 @@ const fs = require("node:fs");
 const { Store } = require("./store");
 const { Downloader, isSupportedLink } = require("./downloader");
 const { browse, homeSections, searchTags } = require("./discover");
-const { getGameDetails } = require("./ryuugames");
+const { getGameDetails, getGameSource } = require("./ryuugames");
+const { Library } = require("./library");
+const { linkKey, isRyuugamesPage } = require("./links");
+const { runSavedUpdateCheck, failedTargetKeys } = require("./saved-updates");
+const {
+  resetFavoriteCompletion,
+  applyFavoriteBaseline,
+} = require("./source-updates");
 const { httpGetText, isChallengePage, setCurlNetwork } = require("./curl");
 const {
   normalizeNetwork,
@@ -40,6 +47,8 @@ const DARK_BACKGROUND = "#14101b";
 let mainWindow = null;
 let store = null;
 let downloader = null;
+let libraryStore = null;
+let savedCheckState = { running: false, total: 0, checked: 0, changed: 0, failed: 0 };
 let activeBypass = null;
 let activeNetwork = { mode: "builtin-bypass", proxyUrl: "", proxyDownloads: false };
 let networkApplyQueue = Promise.resolve();
@@ -113,6 +122,133 @@ function notifyCompletedJobs(jobs) {
   for (const id of previousJobStatuses.keys()) {
     if (!present.has(id)) previousJobStatuses.delete(id);
   }
+}
+
+function freshCompletedJobs(jobs) {
+  return jobs.filter((job) => {
+    const previous = previousJobStatuses.get(job.id);
+    return job.status === "completed" && previous && previous !== "completed";
+  });
+}
+
+function broadcastLibraryUpdate() {
+  if (!mainWindow || mainWindow.isDestroyed() || !store) return;
+  mainWindow.webContents.send("library:update", {
+    check: {
+      ...savedCheckState,
+      failedTargets:
+        libraryStore && store ? failedTargetKeys(libraryStore, store).size : 0,
+    },
+    favorites: store.getSettings().favorites,
+  });
+}
+
+function updateFavoriteByKey(key, updater) {
+  const current = store.getSettings().favorites;
+  if (!Array.isArray(current) || !current.length) return false;
+  let changed = false;
+  const next = current.map((favorite) => {
+    if (linkKey(favorite.url) !== key) return favorite;
+    const updated = updater(favorite);
+    if (updated && updated !== favorite) {
+      changed = true;
+      return updated;
+    }
+    return favorite;
+  });
+  if (!changed) return false;
+  store.updateSettings({ favorites: normalizeFavorites(next) });
+  return true;
+}
+
+async function syncCompletionSource(input, key, downloadedAt) {
+  try {
+    const meta = await getGameSource({ url: input });
+    if (!libraryStore) return;
+    libraryStore.setSourceMeta(key, meta, { expectedDownloadedAt: downloadedAt });
+    updateFavoriteByKey(key, (favorite) => applyFavoriteBaseline(favorite, meta));
+    broadcastLibraryUpdate();
+  } catch (error) {
+    log.warn(
+      "Could not save source details for " +
+        key +
+        ": " +
+        ((error && error.message) || "Source request failed")
+    );
+  }
+}
+
+function recordFreshCompletions(freshJobs) {
+  if (!libraryStore || !freshJobs.length) return;
+  const now = Date.now();
+  let changed = false;
+  for (const job of freshJobs) {
+    const key = linkKey(job.input);
+    if (!key) continue;
+    const entry = libraryStore.upsertCompletion(job, now);
+    if (!entry) continue;
+    changed = true;
+    if (job.extractionOnly === true) continue;
+
+    updateFavoriteByKey(key, (favorite) => resetFavoriteCompletion(favorite));
+    if (isRyuugamesPage(job.input)) {
+      syncCompletionSource(job.input, key, entry.downloadedAt);
+    }
+  }
+  if (changed) broadcastLibraryUpdate();
+}
+
+async function checkSavedUpdates(retryFailed) {
+  if (savedCheckState.running) throw new Error("An update check is already running.");
+  if (!libraryStore) throw new Error("Library is not ready.");
+
+  savedCheckState = { running: true, total: 0, checked: 0, changed: 0, failed: 0 };
+  broadcastLibraryUpdate();
+  try {
+    const result = await runSavedUpdateCheck({
+      library: libraryStore,
+      store,
+      fetchSource: (target) => getGameSource(target),
+      retryFailed,
+      onProgress: (progress) => {
+        savedCheckState = { ...savedCheckState, ...progress };
+        broadcastLibraryUpdate();
+      },
+    });
+    savedCheckState = {
+      running: false,
+      total: result.total,
+      checked: result.checked,
+      changed: result.changed,
+      failed: result.failed,
+    };
+    return { ...savedCheckState };
+  } catch (error) {
+    savedCheckState = { ...savedCheckState, running: false };
+    throw error;
+  } finally {
+    broadcastLibraryUpdate();
+  }
+}
+
+function openLibraryEntryFolder(entry) {
+  const candidates = [entry.extractDir, entry.filePath, entry.archivePath].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      const stat = fs.statSync(candidate);
+      if (stat.isDirectory()) shell.openPath(candidate);
+      else shell.showItemInFolder(candidate);
+      return true;
+    } catch {}
+  }
+  if (candidates[0]) {
+    const parent = path.dirname(candidates[0]);
+    if (fs.existsSync(parent)) {
+      shell.openPath(parent);
+      return true;
+    }
+  }
+  return false;
 }
 
 function normalizedTheme(value) {
@@ -353,6 +489,49 @@ function registerIpc() {
 
   ipcMain.handle("jobs:get", () => downloader.snapshot());
 
+  ipcMain.handle("library:list", async () =>
+    libraryStore ? libraryStore.listWithAvailability() : []
+  );
+
+  ipcMain.handle("library:remove", (_event, key) => {
+    if (!libraryStore) return false;
+    const removed = libraryStore.remove(String(key || ""));
+    if (removed) broadcastLibraryUpdate();
+    return removed;
+  });
+
+  ipcMain.handle("library:open-folder", (_event, key) => {
+    if (!libraryStore) return false;
+    const entry = libraryStore.get(String(key || ""));
+    return entry ? openLibraryEntryFolder(entry) : false;
+  });
+
+  ipcMain.handle("library:open-source", (_event, key) => {
+    if (!libraryStore) return false;
+    const entry = libraryStore.get(String(key || ""));
+    if (!entry) return false;
+    try {
+      const url = new URL(entry.input);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+      shell.openExternal(url.href);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle("library:extract", (_event, key) => {
+    if (!libraryStore) throw new Error("Library is not ready.");
+    const entry = libraryStore.get(String(key || ""));
+    if (!entry) throw new Error("This game is no longer in your library.");
+    const job = downloader.queueExtraction(entry);
+    return { id: job.id };
+  });
+
+  ipcMain.handle("library:check-updates", (_event, options) =>
+    checkSavedUpdates(Boolean(options === true || (options && options.retryFailed)))
+  );
+
   ipcMain.handle("discover:home", () => homeSections(excludeTagIds()));
 
   ipcMain.handle("game:details", (_event, input) => getGameDetails(input));
@@ -434,7 +613,11 @@ function registerIpc() {
 
   ipcMain.handle("job:pause", (_event, id) => downloader.pause(id));
   ipcMain.handle("job:resume", (_event, id) => downloader.resume(id));
-  ipcMain.handle("job:retry", (_event, id) => downloader.retry(id));
+  ipcMain.handle("job:retry", (_event, id, options) =>
+    downloader.retry(id, {
+      host: options && typeof options.host === "string" ? options.host : "",
+    })
+  );
   ipcMain.handle("job:remove", (_event, id) => downloader.remove(id));
   ipcMain.handle("queue:pause-all", () => downloader.pauseAll());
   ipcMain.handle("queue:resume-all", () => downloader.resumeAll());
@@ -514,9 +697,14 @@ async function start() {
   nativeTheme.themeSource = normalizedTheme(store.getSettings().theme);
   downloader = new Downloader({ getSettings: () => store.getSettings() });
   downloader.restore(store.loadJobs());
+  libraryStore = new Library(app.getPath("userData"));
+  libraryStore.load();
+  libraryStore.seedFromJobs(downloader.snapshot());
   downloader.on("update", (jobs) => {
     persist(jobs);
     updateTaskbarProgress(jobs);
+    const fresh = freshCompletedJobs(jobs);
+    if (fresh.length) recordFreshCompletions(fresh);
     notifyCompletedJobs(jobs);
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("jobs:update", jobs);

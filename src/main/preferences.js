@@ -70,6 +70,11 @@ function normalizeFavorite(entry, now = Date.now()) {
   const postId = Number(entry.postId);
   const views = Number(entry.views);
   const addedAt = Number(entry.addedAt);
+  const lastCheckedAt = Number(entry.lastCheckedAt);
+  const updateReason = ["post", "modified", "size", "title"].includes(entry.updateReason)
+    ? entry.updateReason
+    : "";
+  const updateAvailable = Boolean(entry.updateAvailable && updateReason);
   const languages = Array.isArray(entry.languages)
     ? [...new Set(entry.languages.map((item) => cleanText(item, 40)).filter(Boolean))].slice(0, 8)
     : [];
@@ -84,6 +89,16 @@ function normalizeFavorite(entry, now = Date.now()) {
     updatedLabel: cleanText(entry.updatedLabel, 80),
     views: Number.isFinite(views) && views > 0 ? Math.round(views) : 0,
     addedAt: Number.isFinite(addedAt) && addedAt > 0 ? addedAt : now,
+    sourceModifiedAt: cleanText(entry.sourceModifiedAt, 80),
+    sourceSize: cleanText(entry.sourceSize, 60),
+    sourceTitle: cleanText(entry.sourceTitle, 300),
+    lastCheckedAt:
+      Number.isFinite(lastCheckedAt) && lastCheckedAt > 0 ? Math.round(lastCheckedAt) : 0,
+    lastCheckError: cleanText(entry.lastCheckError, 500),
+    updateAvailable,
+    updateReason: updateAvailable ? updateReason : "",
+    latestModifiedAt: updateAvailable ? cleanText(entry.latestModifiedAt, 80) : "",
+    latestSize: updateAvailable ? cleanText(entry.latestSize, 60) : "",
   };
 }
 
