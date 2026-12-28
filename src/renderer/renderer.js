@@ -5,6 +5,9 @@ const state = {
   settings: null,
   view: "home",
   theme: "light",
+  appVersion: "",
+  update: null,
+  updateDismissedVersion: "",
   netNoticeDismissed: false,
   queue: {
     filter: "all",
@@ -247,9 +250,34 @@ const els = {
   blacklistRetry: document.getElementById("blacklist-retry"),
   blacklistChips: document.getElementById("blacklist-chips"),
   blacklistResults: document.getElementById("blacklist-results"),
+  openGuide: document.getElementById("open-guide"),
+  welcomeGuide: document.getElementById("welcome-guide"),
+  updateBanner: document.getElementById("update-banner"),
+  updateBannerTitle: document.getElementById("update-banner-title"),
+  updateBannerText: document.getElementById("update-banner-text"),
+  updateBannerProgress: document.getElementById("update-banner-progress"),
+  updateBannerActions: document.getElementById("update-banner-actions"),
+  updateBannerPrimary: document.getElementById("update-banner-primary"),
+  updateBannerLater: document.getElementById("update-banner-later"),
+  autoCheckUpdates: document.getElementById("auto-check-updates"),
+  updateCurrentVersion: document.getElementById("update-current-version"),
+  updateCheckNow: document.getElementById("update-check-now"),
+  updateOpenRelease: document.getElementById("update-open-release"),
+  updateSettingsStatus: document.getElementById("update-settings-status"),
+  updateSettingsProgress: document.getElementById("update-settings-progress"),
+  updateReleaseNotes: document.getElementById("update-release-notes"),
+  updateSettingsActions: document.getElementById("update-settings-actions"),
+  updateSettingsPrimary: document.getElementById("update-settings-primary"),
+  guideDialog: document.getElementById("guide-dialog"),
+  guideClose: document.getElementById("guide-close"),
+  guideSelect: document.getElementById("guide-select"),
+  guideNav: document.getElementById("guide-nav"),
+  guideContent: document.getElementById("guide-content"),
 };
 
 const viewTabs = [...document.querySelectorAll(".view-tab")];
+const guideSections = [...document.querySelectorAll("[data-guide-section]")];
+const guideNavButtons = [...document.querySelectorAll("[data-guide-nav]")];
 
 const gameDateFormatter = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -3458,6 +3486,7 @@ async function loadSettings() {
   renderBlacklistResults();
   renderPresetList();
   syncLibraryModeUI();
+  renderUpdateUI();
 }
 
 async function openSettings() {
@@ -3570,6 +3599,269 @@ async function finishWelcome() {
     els.welcomeStart.disabled = false;
     els.welcomeStart.textContent = "Start browsing";
   }
+}
+
+const ACTIVE_JOB_STATUSES = new Set([
+  "pending",
+  "resolving",
+  "downloading",
+  "extracting",
+]);
+
+let guideReturnFocus = null;
+
+function updateProgressPercent(update) {
+  const percent = Number(update && update.percent);
+  if (!Number.isFinite(percent)) return 0;
+  return Math.max(0, Math.min(100, Math.round(percent)));
+}
+
+function updateStatusMessage(update) {
+  const version = update.availableVersion || "";
+  switch (update.status) {
+    case "unsupported":
+      return "In-app updates work in installed and portable builds.";
+    case "checking":
+      return "Checking for updates\u2026";
+    case "up-to-date":
+      return "You have the latest version.";
+    case "available":
+      return update.mode === "portable"
+        ? "RyuuDM v" + version + " is available. Open the release page to download the portable build."
+        : "RyuuDM v" + version + " is available.";
+    case "downloading":
+      return "Downloading RyuuDM v" + version + "\u2026";
+    case "ready":
+      return "RyuuDM v" + version + " is ready to install.";
+    case "error":
+      return update.message || "Could not check for updates. Check your connection and try again.";
+    default:
+      return "Not checked yet.";
+  }
+}
+
+function updatePrimaryAction(update) {
+  if (!update) return null;
+  if (update.status === "available" && update.availableVersion) {
+    return update.mode === "portable"
+      ? { action: "open-release", label: "Open release page" }
+      : { action: "download", label: "Download update" };
+  }
+  if (update.status === "ready" && update.availableVersion) {
+    return { action: "install", label: "Restart and update" };
+  }
+  if (
+    update.status === "error" &&
+    update.errorStage === "download" &&
+    update.availableVersion
+  ) {
+    return { action: "download", label: "Try download again" };
+  }
+  return null;
+}
+
+function renderUpdateUI() {
+  const update =
+    state.update || {
+      status: "idle",
+      mode: "dev",
+      currentVersion: state.appVersion,
+      availableVersion: "",
+      releaseNotes: "",
+      percent: 0,
+      errorStage: "",
+      message: "",
+    };
+  const version = state.appVersion || update.currentVersion || "";
+  const percent = updateProgressPercent(update);
+  const busy = ["checking", "downloading", "ready", "available"].includes(update.status);
+  const dev = update.mode === "dev";
+  const primary = updatePrimaryAction(update);
+
+  if (els.autoCheckUpdates) {
+    els.autoCheckUpdates.checked = !state.settings || state.settings.autoCheckUpdates !== false;
+    els.autoCheckUpdates.disabled = dev;
+  }
+  els.updateCurrentVersion.textContent = "Current version: v" + version;
+  els.updateCheckNow.disabled = dev || busy;
+  els.updateCheckNow.textContent =
+    update.status === "checking" ? "Checking\u2026" : "Check for updates";
+  els.updateSettingsStatus.textContent = updateStatusMessage(update);
+  els.updateSettingsStatus.dataset.state =
+    update.status === "error" ? "error" : update.status === "up-to-date" ? "ok" : "";
+
+  const downloading = update.status === "downloading";
+  els.updateSettingsProgress.hidden = !downloading;
+  els.updateSettingsProgress.value = percent;
+
+  const hasNotes =
+    (update.status === "available" || update.status === "ready") && update.releaseNotes;
+  els.updateReleaseNotes.hidden = !hasNotes;
+  els.updateReleaseNotes.textContent = hasNotes ? update.releaseNotes : "";
+
+  els.updateSettingsActions.hidden = !primary;
+  if (primary) {
+    els.updateSettingsPrimary.textContent = primary.label;
+    els.updateSettingsPrimary.dataset.updateAction = primary.action;
+  } else {
+    els.updateSettingsPrimary.removeAttribute("data-update-action");
+  }
+
+  const isDownloadError =
+    update.status === "error" &&
+    update.errorStage === "download" &&
+    Boolean(update.availableVersion);
+  const dismissed =
+    state.updateDismissedVersion &&
+    state.updateDismissedVersion === update.availableVersion;
+  const showBanner =
+    ["available", "downloading", "ready"].includes(update.status) || isDownloadError;
+  if (!showBanner || (dismissed && update.status !== "downloading")) {
+    els.updateBanner.hidden = true;
+    return;
+  }
+
+  els.updateBanner.hidden = false;
+  if (update.status === "downloading") {
+    els.updateBannerTitle.textContent = "Downloading update";
+    els.updateBannerText.textContent =
+      "RyuuDM v" + update.availableVersion + " is downloading. You can keep using the app.";
+  } else if (update.status === "ready") {
+    els.updateBannerTitle.textContent = "Update ready";
+    els.updateBannerText.textContent =
+      "Restart RyuuDM to finish updating to v" +
+      update.availableVersion +
+      ". Your queue and settings are saved.";
+  } else if (isDownloadError) {
+    els.updateBannerTitle.textContent = "Update download failed";
+    els.updateBannerText.textContent =
+      update.message || "The update could not be downloaded.";
+  } else {
+    els.updateBannerTitle.textContent = "Update available";
+    els.updateBannerText.textContent =
+      update.mode === "portable"
+        ? "RyuuDM v" +
+          update.availableVersion +
+          " is available. Download the portable build from the release page."
+        : "RyuuDM v" + update.availableVersion + " is available.";
+  }
+
+  els.updateBannerProgress.hidden = !downloading;
+  els.updateBannerProgress.value = percent;
+  els.updateBannerActions.hidden = downloading;
+  if (!downloading) {
+    els.updateBannerPrimary.textContent = primary ? primary.label : "";
+    if (primary) els.updateBannerPrimary.dataset.updateAction = primary.action;
+    else els.updateBannerPrimary.removeAttribute("data-update-action");
+  } else {
+    els.updateBannerPrimary.removeAttribute("data-update-action");
+  }
+}
+
+async function runUpdateAction(action) {
+  if (!action) return;
+  if (action === "download") {
+    state.updateDismissedVersion = "";
+    try {
+      state.update = await api.downloadUpdate();
+      renderUpdateUI();
+    } catch (error) {
+      els.footerStatus.textContent = cleanErrorMessage(
+        error && error.message,
+        "Could not start the update download."
+      );
+    }
+    return;
+  }
+  if (action === "open-release") {
+    await openUpdateReleasePage();
+    return;
+  }
+  if (action === "install") {
+    await installUpdateFromUI();
+  }
+}
+
+async function openUpdateReleasePage() {
+  try {
+    await api.openUpdateRelease();
+    if (state.update && state.update.availableVersion) {
+      state.updateDismissedVersion = state.update.availableVersion;
+    }
+    renderUpdateUI();
+  } catch (error) {
+    els.footerStatus.textContent = cleanErrorMessage(
+      error && error.message,
+      "Could not open the release page."
+    );
+  }
+}
+
+async function checkForUpdatesFromUI() {
+  state.updateDismissedVersion = "";
+  try {
+    state.update = await api.checkForUpdates();
+    renderUpdateUI();
+  } catch (error) {
+    els.footerStatus.textContent = cleanErrorMessage(
+      error && error.message,
+      "Could not check for updates."
+    );
+  }
+}
+
+async function installUpdateFromUI() {
+  if (!state.update || state.update.status !== "ready") return;
+  const active = state.jobs.filter((job) => ACTIVE_JOB_STATUSES.has(job.status)).length;
+  if (active > 0) {
+    const label =
+      active === 1
+        ? "1 active queue item will be interrupted."
+        : active + " active queue items will be interrupted.";
+    const proceed = window.confirm(
+      "RyuuDM will restart to install the update. " +
+        label +
+        "\n\nThe queue is saved and resumes next launch. Restart and update now?"
+    );
+    if (!proceed) return;
+  }
+  try {
+    const started = await api.installUpdate();
+    if (!started) {
+      els.footerStatus.textContent =
+        "Could not start the update. Try again or open the release page.";
+    }
+  } catch (error) {
+    els.footerStatus.textContent = cleanErrorMessage(
+      error && error.message,
+      "Could not start the update."
+    );
+  }
+}
+
+function showGuideTopic(topic, options = {}) {
+  const section =
+    guideSections.find((entry) => entry.dataset.guideSection === topic) || guideSections[0];
+  if (!section) return;
+  const active = section.dataset.guideSection;
+  for (const entry of guideSections) entry.hidden = entry !== section;
+  for (const button of guideNavButtons) {
+    const selected = button.dataset.guideNav === active;
+    button.classList.toggle("is-active", selected);
+    if (selected) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+  els.guideSelect.value = active;
+  els.guideContent.scrollTop = 0;
+  if (options.focus) section.focus({ preventScroll: true });
+}
+
+function openGuide(topic = "start", returnFocus = null) {
+  const fallback =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  guideReturnFocus = returnFocus || fallback;
+  if (!els.guideDialog.open) els.guideDialog.showModal();
+  showGuideTopic(topic, { focus: true });
 }
 
 els.addForm.addEventListener("submit", (event) => {
@@ -3831,6 +4123,68 @@ els.welcomeChoose.addEventListener("click", async () => {
 });
 
 els.welcomeStart.addEventListener("click", finishWelcome);
+els.welcomeGuide.addEventListener("click", () => openGuide("start", els.welcomeGuide));
+
+els.openGuide.addEventListener("click", () => openGuide("start", els.openGuide));
+els.guideClose.addEventListener("click", () => els.guideDialog.close());
+els.guideDialog.addEventListener("click", (event) => {
+  if (event.target === els.guideDialog) els.guideDialog.close();
+});
+els.guideDialog.addEventListener("close", () => {
+  const target = guideReturnFocus;
+  guideReturnFocus = null;
+  if (
+    target &&
+    target.isConnected &&
+    !target.disabled &&
+    typeof target.focus === "function" &&
+    target.getClientRects().length > 0
+  ) {
+    target.focus();
+  }
+});
+els.guideSelect.addEventListener("change", () => {
+  showGuideTopic(els.guideSelect.value);
+});
+els.guideNav.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-guide-nav]");
+  if (!button) return;
+  showGuideTopic(button.dataset.guideNav);
+});
+
+document.addEventListener("click", (event) => {
+  const trigger = event.target.closest("[data-guide-topic]");
+  if (!trigger) return;
+  event.preventDefault();
+  openGuide(trigger.dataset.guideTopic, trigger);
+});
+
+els.autoCheckUpdates.addEventListener("change", async () => {
+  const checked = els.autoCheckUpdates.checked;
+  try {
+    state.settings = await api.updateSettings({ autoCheckUpdates: checked });
+  } catch (error) {
+    els.footerStatus.textContent = cleanErrorMessage(
+      error && error.message,
+      "Could not save the update setting."
+    );
+  }
+  renderUpdateUI();
+});
+els.updateCheckNow.addEventListener("click", checkForUpdatesFromUI);
+els.updateOpenRelease.addEventListener("click", openUpdateReleasePage);
+els.updateSettingsPrimary.addEventListener("click", () => {
+  runUpdateAction(els.updateSettingsPrimary.dataset.updateAction);
+});
+els.updateBannerPrimary.addEventListener("click", () => {
+  runUpdateAction(els.updateBannerPrimary.dataset.updateAction);
+});
+els.updateBannerLater.addEventListener("click", () => {
+  if (state.update && state.update.availableVersion) {
+    state.updateDismissedVersion = state.update.availableVersion;
+  }
+  renderUpdateUI();
+});
 
 els.chooseDir.addEventListener("click", async () => {
   const dir = await api.chooseDir();
@@ -4119,7 +4473,7 @@ els.gameAddButton.addEventListener("click", () => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || state.view !== "game") return;
-  if (els.settingsDialog.open || els.welcomeDialog.open) return;
+  if (els.settingsDialog.open || els.welcomeDialog.open || els.guideDialog.open) return;
   event.preventDefault();
   closeGame();
 });
@@ -4199,13 +4553,21 @@ api.onJobs((jobs) => {
 });
 
 api.onLibraryUpdate(applySavedUpdatePayload);
+api.onUpdateState((update) => {
+  state.update = update;
+  if (update && update.status === "downloading") state.updateDismissedVersion = "";
+  renderUpdateUI();
+});
 
 renderQuickPaths();
 syncFilterControls();
 setView("home", { focus: false });
 
 (async function init() {
-  els.footerVersion.textContent = "v" + (await api.getVersion());
+  const version = await api.getVersion().catch(() => "");
+  state.appVersion = version || "";
+  els.footerVersion.textContent = version ? "v" + version : "";
+  state.update = await api.getUpdateState().catch(() => null);
   await loadSettings();
   if (!state.settings.hasSeenWelcome) openWelcome();
   state.jobs = await api.getJobs();

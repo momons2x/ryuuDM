@@ -10,6 +10,7 @@ const {
   normalizeConcurrency,
   normalizeAutoExtract,
   normalizeKeepArchives,
+  normalizeAutoCheckUpdates,
   normalizeGameUrl,
   gameKey,
   normalizeFavorite,
@@ -28,6 +29,7 @@ assert.deepEqual(defaultsA, {
   downloadConcurrency: 2,
   autoExtract: true,
   keepArchives: false,
+  autoCheckUpdates: true,
   favorites: [],
   filterPresets: [],
 });
@@ -49,6 +51,9 @@ assert.equal(normalizeAutoExtract("false"), true);
 assert.equal(normalizeKeepArchives(undefined), false);
 assert.equal(normalizeKeepArchives(true), true);
 assert.equal(normalizeKeepArchives(1), false);
+assert.equal(normalizeAutoCheckUpdates(undefined), true);
+assert.equal(normalizeAutoCheckUpdates(false), false);
+assert.equal(normalizeAutoCheckUpdates("false"), true);
 
 assert.equal(
   normalizeGameUrl(" https://www.ryuugames.com/eng-game/#screens "),

@@ -12,6 +12,7 @@ const {
 const path = require("node:path");
 const fs = require("node:fs");
 
+const { autoUpdater } = require("electron-updater");
 const { Store } = require("./store");
 const { Downloader, isSupportedLink } = require("./downloader");
 const { browse, homeSections, searchTags } = require("./discover");
@@ -19,6 +20,7 @@ const { getGameDetails, getGameSource } = require("./ryuugames");
 const { Library } = require("./library");
 const { linkKey, isRyuugamesPage } = require("./links");
 const { runSavedUpdateCheck, failedTargetKeys } = require("./saved-updates");
+const { UpdateService, detectUpdateMode } = require("./updater");
 const {
   resetFavoriteCompletion,
   applyFavoriteBaseline,
@@ -35,6 +37,7 @@ const {
   normalizeConcurrency,
   normalizeAutoExtract,
   normalizeKeepArchives,
+  normalizeAutoCheckUpdates,
   normalizeFavorites,
   normalizeFilterPresets,
 } = require("./preferences");
@@ -48,7 +51,12 @@ let mainWindow = null;
 let store = null;
 let downloader = null;
 let libraryStore = null;
+let updateService = null;
+let updateCheckTimer = null;
+let updateIntervalTimer = null;
 let savedCheckState = { running: false, total: 0, checked: 0, changed: 0, failed: 0 };
+const UPDATE_CHECK_DELAY = 8000;
+const UPDATE_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 let activeBypass = null;
 let activeNetwork = { mode: "builtin-bypass", proxyUrl: "", proxyDownloads: false };
 let networkApplyQueue = Promise.resolve();
@@ -328,6 +336,65 @@ function createWindow() {
   });
 }
 
+async function fetchReleaseFeed(url) {
+  const response = await httpGetText(url, { timeout: 15000 });
+  if (!response || response.status < 200 || response.status >= 300) {
+    throw new Error(
+      "Release feed returned HTTP " + (response && response.status ? response.status : "error")
+    );
+  }
+  return response.text;
+}
+
+function createUpdateService() {
+  const mode = detectUpdateMode({ isPackaged: app.isPackaged, env: process.env });
+  return new UpdateService({
+    mode,
+    currentVersion: app.getVersion(),
+    updater: mode === "installed" ? autoUpdater : null,
+    fetchReleaseText: fetchReleaseFeed,
+    openReleasePage: (url) => shell.openExternal(url),
+    onState: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("update:state", state);
+      }
+    },
+    log,
+  });
+}
+
+function clearUpdateCheckTimers() {
+  if (updateCheckTimer) {
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = null;
+  }
+  if (updateIntervalTimer) {
+    clearInterval(updateIntervalTimer);
+    updateIntervalTimer = null;
+  }
+}
+
+function syncUpdateCheckSchedule() {
+  clearUpdateCheckTimers();
+  if (!updateService || !store || !store.getSettings().autoCheckUpdates) return;
+  if (updateService.mode === "dev") return;
+  updateCheckTimer = setTimeout(() => {
+    updateCheckTimer = null;
+    if (updateService) {
+      updateService.checkForUpdates().catch((error) => {
+        log.error("Update check failed", error);
+      });
+    }
+  }, UPDATE_CHECK_DELAY);
+  updateIntervalTimer = setInterval(() => {
+    if (updateService) {
+      updateService.checkForUpdates().catch((error) => {
+        log.error("Update check failed", error);
+      });
+    }
+  }, UPDATE_CHECK_INTERVAL);
+}
+
 async function applyNetworkNow() {
   const requested = normalizeNetwork(store.getSettings().network);
   let proxyUrl = "";
@@ -426,6 +493,20 @@ function safeNetworkError(message) {
 function registerIpc() {
   ipcMain.handle("app:version", () => app.getVersion());
 
+  ipcMain.handle("update:state", () => (updateService ? updateService.getState() : null));
+  ipcMain.handle("update:check", () =>
+    updateService ? updateService.checkForUpdates() : null
+  );
+  ipcMain.handle("update:download", () =>
+    updateService ? updateService.downloadUpdate() : null
+  );
+  ipcMain.handle("update:install", () =>
+    updateService ? updateService.installUpdate() : false
+  );
+  ipcMain.handle("update:open-release", () =>
+    updateService ? updateService.openUpdateRelease() : false
+  );
+
   ipcMain.handle("settings:get", () => store.getSettings());
 
   ipcMain.handle("settings:update", async (_event, patch) => {
@@ -448,6 +529,9 @@ function registerIpc() {
     }
     if (patch && typeof patch.keepArchives === "boolean") {
       allowed.keepArchives = normalizeKeepArchives(patch.keepArchives);
+    }
+    if (patch && typeof patch.autoCheckUpdates === "boolean") {
+      allowed.autoCheckUpdates = normalizeAutoCheckUpdates(patch.autoCheckUpdates);
     }
     if (patch && Array.isArray(patch.favorites)) {
       allowed.favorites = normalizeFavorites(patch.favorites);
@@ -473,6 +557,7 @@ function registerIpc() {
       }
     }
     if (allowed.network) await applyNetworkSettings();
+    if ("autoCheckUpdates" in allowed) syncUpdateCheckSchedule();
     if ("downloadConcurrency" in allowed && downloader) downloader.pump();
     return settings;
   });
@@ -712,8 +797,10 @@ async function start() {
   });
 
   registerIpc();
+  updateService = createUpdateService();
   await applyNetworkSettings();
   createWindow();
+  syncUpdateCheckSchedule();
   downloader.pump();
 
   app.on("activate", () => {
@@ -746,6 +833,11 @@ app.on("before-quit", () => {
 });
 
 app.on("will-quit", () => {
+  clearUpdateCheckTimers();
+  if (updateService) {
+    updateService.dispose();
+    updateService = null;
+  }
   stopBypassProxy();
 });
 

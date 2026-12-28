@@ -6,6 +6,12 @@ contextBridge.exposeInMainWorld("ryuudm", {
   updateSettings: (patch) => ipcRenderer.invoke("settings:update", patch),
   chooseDir: () => ipcRenderer.invoke("dialog:choose-dir"),
 
+  getUpdateState: () => ipcRenderer.invoke("update:state"),
+  checkForUpdates: () => ipcRenderer.invoke("update:check"),
+  downloadUpdate: () => ipcRenderer.invoke("update:download"),
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  openUpdateRelease: () => ipcRenderer.invoke("update:open-release"),
+
   getJobs: () => ipcRenderer.invoke("jobs:get"),
   addJob: (input) => ipcRenderer.invoke("job:add", input),
   pauseJob: (id) => ipcRenderer.invoke("job:pause", id),
@@ -44,5 +50,10 @@ contextBridge.exposeInMainWorld("ryuudm", {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("library:update", listener);
     return () => ipcRenderer.removeListener("library:update", listener);
+  },
+  onUpdateState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on("update:state", listener);
+    return () => ipcRenderer.removeListener("update:state", listener);
   },
 });

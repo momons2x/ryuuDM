@@ -14,9 +14,11 @@ The library is a maze of covers, tags, and pages that hide their files behind a 
 - **Game details.** Open any cover or result for the cover, languages, dates, tags, description, size, and the mirror hosts listed on the game page. Use a tag to open a filtered catalog view, open the original page in your browser, copy the title, or save the game. Add to the queue from there; RyuuDM still picks a mirror by your host priority.
 - **Queue.** Add a game from the details view or a card, paste a game page, or paste a direct mirror link. For game pages, RyuuDM reads the page, ranks the mirrors by your host priority, and queues the first working file. Dead mirrors are skipped. Links already in the queue are skipped, so pasting a link again will not create a second download. Run one to five downloads together, filter the queue by state, search by title, file, host, or link, pause or resume everything, and clear finished downloads. Paused transfers keep their place and resume later. When a download fails, the row lists each failed attempt with Retry this host to try one mirror again or Retry all to start over.
 - **Auto-extract.** When a finished download is a `.zip`, `.rar`, or `.7z` archive, RyuuDM extracts it into a folder named after the game and shows progress on the queue row. Stop an extraction and resume it later without downloading again. If extraction fails, use Retry extract on the queue row or Extract in Library to try the archive again. Archives use the password `ryuugames.com`. 7-Zip is bundled, so no extra install is needed.
+- **Guide.** Open Guide in the header for a short walkthrough of each part of the app. Contextual links such as How filters work and How updates work open the matching topic. The welcome dialog also links to the guide.
 - **Theme.** Switch between light and dark from the header. The choice is saved with your settings.
 - **Network.** Three modes for the catalog. Built-in bypass is the default: it resolves names over DNS-over-HTTPS and splits the first TLS packet locally to get past ISP DNS and SNI blocks, and it runs on your computer with no relay server. Direct uses the normal connection. Custom proxy sends catalog requests through an address you supply, such as Tor or Cloudflare WARP. Mirror downloads stay direct unless you turn on Apply to mirror downloads.
-- **Settings.** Choose the download folder, set how many downloads run at once, turn auto-extract on or off, keep archive files after extraction, set the network mode, reorder the mirror hosts, manage your blacklisted tags, and open the log folder.
+- **Updates.** Installed builds check GitHub releases automatically and tell you when a newer version is ready. Nothing downloads until you choose Download update, and nothing installs until you choose Restart and update. Portable builds open the release page so you can replace the portable file yourself. Automatic checks can be turned off in Settings.
+- **Settings.** Choose the download folder, set how many downloads run at once, turn auto-extract on or off, keep archive files after extraction, set the network mode, reorder the mirror hosts, manage your blacklisted tags, check for updates, and open the log folder.
 - **First run.** The setup dialog asks for a download folder, download count, extraction choices, theme, and network mode before you start. Existing settings are kept, and you can change any choice later in Settings.
 
 ## Download
@@ -40,7 +42,30 @@ npm install
 npm start
 ```
 
-Node.js and npm are required.
+Node.js and npm are required. When you run from source, RyuuDM uses development mode and does not check for or install updates.
+
+## Updates
+
+Installed builds check GitHub releases shortly after launch and every six hours while the app is open. You can also open Settings, then Updates, and choose Check for updates. When a new version is found, choose Download update. Once the download finishes, choose Restart and update. If queue items are active, RyuuDM asks before restarting; the queue is saved and resumes on the next launch.
+
+Portable builds check the release feed and offer Open release page. Download the new portable exe from that page and replace your current file. Settings, queue data, and Library stay in `%APPDATA%\ryuudm`.
+
+Nothing downloads or installs on its own. Turn off Check for updates automatically in Settings if you prefer to check manually. Use Release page to open the latest GitHub release in your browser.
+
+## Releasing a new version
+
+In-app updates read the `latest.yml` file attached to the latest non-draft, non-prerelease GitHub release. Installed builds download the installer listed there. Portable builds read only its version number.
+
+1. Bump `version` in `package.json` and `package-lock.json`, or run `npm version X.Y.Z --no-git-tag-version`.
+2. Run `npm test`.
+3. Run `npm run dist`.
+4. Check that `dist` contains `RyuuDM-Setup-X.Y.Z.exe`, `RyuuDM-Setup-X.Y.Z.exe.blockmap`, `latest.yml`, and `RyuuDM-X.Y.Z-portable.exe`.
+5. Commit the version change, then create and push a tag for that version.
+6. Create a GitHub release for the tag. Do not save it as a draft or mark it as a prerelease.
+7. Upload `RyuuDM-Setup-X.Y.Z.exe`, `RyuuDM-Setup-X.Y.Z.exe.blockmap`, `latest.yml`, and `RyuuDM-X.Y.Z-portable.exe` to the release, then publish it.
+8. Open `https://github.com/momons2x/ryuuDM/releases/latest/download/latest.yml` and confirm it returns the new version.
+
+The `v0.5.1` release does not include `latest.yml`. Add the file to the next release and upload it with every update.
 
 ## Import links
 

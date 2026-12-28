@@ -13,6 +13,7 @@ function preferenceDefaults() {
     downloadConcurrency: DEFAULT_CONCURRENCY,
     autoExtract: true,
     keepArchives: false,
+    autoCheckUpdates: true,
     favorites: [],
     filterPresets: [],
   };
@@ -37,6 +38,10 @@ function normalizeAutoExtract(value) {
 
 function normalizeKeepArchives(value) {
   return value === true;
+}
+
+function normalizeAutoCheckUpdates(value) {
+  return value !== false;
 }
 
 function normalizeGameUrl(value) {
@@ -193,6 +198,7 @@ module.exports = {
   normalizeConcurrency,
   normalizeAutoExtract,
   normalizeKeepArchives,
+  normalizeAutoCheckUpdates,
   normalizeGameUrl,
   gameKey,
   normalizeFavorite,

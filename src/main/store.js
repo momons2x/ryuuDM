@@ -7,6 +7,7 @@ const {
   normalizeConcurrency,
   normalizeAutoExtract,
   normalizeKeepArchives,
+  normalizeAutoCheckUpdates,
   normalizeFavorites,
   normalizeFilterPresets,
 } = require("./preferences");
@@ -44,6 +45,7 @@ class Store {
     this.settings.downloadConcurrency = normalizeConcurrency(this.settings.downloadConcurrency);
     this.settings.autoExtract = normalizeAutoExtract(this.settings.autoExtract);
     this.settings.keepArchives = normalizeKeepArchives(this.settings.keepArchives);
+    this.settings.autoCheckUpdates = normalizeAutoCheckUpdates(this.settings.autoCheckUpdates);
     this.settings.favorites = normalizeFavorites(this.settings.favorites);
     this.settings.filterPresets = normalizeFilterPresets(this.settings.filterPresets);
   }

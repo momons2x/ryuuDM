@@ -39,6 +39,9 @@
             >
               Dark
             </button>
+            <button type="button" class="btn btn-secondary btn-compact" id="open-guide">
+              Guide
+            </button>
             <button type="button" class="btn btn-secondary btn-compact" id="open-settings">
               Settings
             </button>
@@ -74,6 +77,27 @@
           >
             Dismiss
           </button>
+        </div>
+
+        <div class="update-banner" id="update-banner" role="status" aria-live="polite" hidden>
+          <div class="update-banner-copy">
+            <p class="update-banner-title" id="update-banner-title"></p>
+            <p class="update-banner-text" id="update-banner-text"></p>
+            <progress
+              class="update-progress"
+              id="update-banner-progress"
+              max="100"
+              value="0"
+              aria-label="Update download progress"
+              hidden
+            ></progress>
+          </div>
+          <div class="update-banner-actions" id="update-banner-actions">
+            <button type="button" class="btn btn-primary btn-small" id="update-banner-primary"></button>
+            <button type="button" class="btn btn-small" id="update-banner-later">
+              Later
+            </button>
+          </div>
         </div>
 
         <div class="view" id="view-home">
@@ -178,6 +202,9 @@
               autocomplete="off"
               placeholder="Search title, file, host, or link"
             />
+            <button type="button" class="guide-link" data-guide-topic="queue">
+              How retries and extraction work
+            </button>
 
             <div class="queue-empty" id="queue-empty">
               <p class="empty-title">No downloads yet</p>
@@ -222,6 +249,9 @@
               <div class="filter-panel-head">
                 <span class="overline">Game filters</span>
                 <h2 class="filter-title" id="filters-heading" tabindex="-1">Advanced search</h2>
+                <button type="button" class="guide-link" data-guide-topic="catalog">
+                  How filters work
+                </button>
                 <button type="button" class="filter-close" id="filters-close" aria-label="Close filters">
                   Close
                 </button>
@@ -420,6 +450,9 @@
                     role="status"
                     aria-live="polite"
                   ></p>
+                  <button type="button" class="guide-link" data-guide-topic="checks">
+                    How checks work
+                  </button>
                 </div>
                 <div class="watch-actions">
                   <button type="button" class="btn btn-small" id="favorites-check">
@@ -492,6 +525,9 @@
                 <p class="collection-help">
                   Removing an entry leaves its files on disk.
                 </p>
+                <button type="button" class="guide-link" data-guide-topic="library">
+                  How Library works
+                </button>
               </div>
               <div class="collection-actions">
                 <button type="button" class="btn btn-primary btn-small" id="collection-check">
@@ -617,6 +653,9 @@
               <p class="helper">
                 Hosts listed on the game page. RyuuDM tries them in your priority order.
               </p>
+              <button type="button" class="guide-link" data-guide-topic="queue">
+                How mirrors are chosen
+              </button>
               <div class="mirror-sections" id="game-mirror-sections"></div>
             </section>
           </article>
@@ -683,6 +722,9 @@
             Choose how RyuuDM reaches the catalog. The built-in bypass stays on this
             computer and does not use a relay server.
           </p>
+          <button type="button" class="guide-link" data-guide-topic="connection">
+            Compare connection modes
+          </button>
 
           <label class="field-label" for="network-mode">Connection mode</label>
           <select id="network-mode" class="network-select">
@@ -740,6 +782,55 @@
           </p>
           <div class="settings-actions">
             <button type="button" class="btn btn-secondary" id="open-logs">Open logs</button>
+            <button type="button" class="guide-link" data-guide-topic="troubleshooting">
+              Read troubleshooting help
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-group" id="update-settings">
+          <div class="settings-group-head">
+            <h3 class="group-title">Updates</h3>
+            <button type="button" class="guide-link" data-guide-topic="updates">
+              How updates work
+            </button>
+          </div>
+          <p class="helper">
+            RyuuDM checks GitHub releases for new versions. Nothing downloads until you
+            choose to update.
+          </p>
+          <label class="checkbox-row" for="auto-check-updates">
+            <input type="checkbox" id="auto-check-updates" />
+            <span>Check for updates automatically</span>
+          </label>
+          <div class="update-settings-row">
+            <span class="update-current" id="update-current-version"></span>
+            <div class="update-settings-buttons">
+              <button type="button" class="btn btn-secondary btn-small" id="update-check-now">
+                Check for updates
+              </button>
+              <button type="button" class="guide-link" id="update-open-release">
+                Release page
+              </button>
+            </div>
+          </div>
+          <p
+            class="update-status"
+            id="update-settings-status"
+            role="status"
+            aria-live="polite"
+          ></p>
+          <progress
+            class="update-progress"
+            id="update-settings-progress"
+            max="100"
+            value="0"
+            aria-label="Update download progress"
+            hidden
+          ></progress>
+          <p class="update-notes" id="update-release-notes" hidden></p>
+          <div class="settings-actions" id="update-settings-actions" hidden>
+            <button type="button" class="btn btn-primary" id="update-settings-primary"></button>
           </div>
         </div>
 
@@ -748,6 +839,9 @@
           <p class="helper">
             RyuuDM tries mirrors from top to bottom and skips any that are dead.
           </p>
+          <button type="button" class="guide-link" data-guide-topic="queue">
+            How host priority works
+          </button>
           <ol class="priority-list" id="priority-list" aria-label="Host priority order"></ol>
         </div>
       </form>
@@ -833,9 +927,353 @@
 
         <p class="form-error" id="welcome-error" role="alert" hidden></p>
         <div class="welcome-actions">
+          <button type="button" class="btn btn-secondary" id="welcome-guide">
+            Open guide
+          </button>
           <button type="button" class="btn btn-primary" id="welcome-start">
             Start browsing
           </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="guide-dialog" id="guide-dialog" aria-labelledby="guide-title">
+      <div class="guide-body">
+        <div class="settings-head">
+          <div>
+            <span class="overline">Guide</span>
+            <h2 class="section-title" id="guide-title">How RyuuDM works</h2>
+          </div>
+          <button type="button" class="btn btn-ghost" id="guide-close">Close</button>
+        </div>
+
+        <label class="guide-picker-label" for="guide-select">Topic</label>
+        <select id="guide-select" class="network-select">
+          <option value="start">Start here</option>
+          <option value="catalog">Catalog and filters</option>
+          <option value="queue">Queue and downloads</option>
+          <option value="library">Library and Favorites</option>
+          <option value="checks">Source checks</option>
+          <option value="connection">Connection modes</option>
+          <option value="updates">Updates</option>
+          <option value="troubleshooting">When something fails</option>
+        </select>
+
+        <div class="guide-layout">
+          <nav class="guide-nav" id="guide-nav" aria-label="Guide topics">
+            <button type="button" class="guide-topic" data-guide-nav="start" aria-current="true">
+              Start here
+            </button>
+            <button type="button" class="guide-topic" data-guide-nav="catalog">Catalog and filters</button>
+            <button type="button" class="guide-topic" data-guide-nav="queue">Queue and downloads</button>
+            <button type="button" class="guide-topic" data-guide-nav="library">Library and Favorites</button>
+            <button type="button" class="guide-topic" data-guide-nav="checks">Source checks</button>
+            <button type="button" class="guide-topic" data-guide-nav="connection">Connection modes</button>
+            <button type="button" class="guide-topic" data-guide-nav="updates">Updates</button>
+            <button type="button" class="guide-topic" data-guide-nav="troubleshooting">
+              When something fails
+            </button>
+          </nav>
+
+          <div class="guide-content" id="guide-content">
+            <section
+              class="guide-section"
+              id="guide-start"
+              data-guide-section="start"
+              tabindex="-1"
+            >
+              <h3 class="guide-section-title">Start here</h3>
+              <p>
+                RyuuDM brings the game catalog, game pages, download queue, and finished
+                games into one window.
+              </p>
+              <ol class="guide-steps">
+                <li>
+                  <strong>Browse:</strong> use Home or Catalog to find a game.
+                </li>
+                <li>
+                  <strong>Open a game:</strong> review its details, then choose Add to queue.
+                  RyuuDM reads the game page and picks a working mirror from your host
+                  priority.
+                </li>
+                <li>
+                  <strong>Watch the Queue:</strong> see progress, pause downloads, retry a
+                  failed host, or follow archive extraction.
+                </li>
+                <li>
+                  <strong>Keep it:</strong> finished downloads appear in Library. Save keeps
+                  a game page in Favorites so you can find it again.
+                </li>
+              </ol>
+              <p>
+                Use the tabs at the top to switch views. Your queue, Library, and settings
+                stay on this computer between launches.
+              </p>
+            </section>
+
+            <section
+              class="guide-section"
+              id="guide-catalog"
+              data-guide-section="catalog"
+              tabindex="-1"
+              hidden
+            >
+              <h3 class="guide-section-title">Catalog and filters</h3>
+              <p>
+                Catalog searches the Ryuugames library by title, RJ code, or keyword. Home
+                shows featured rows; Catalog gives you the full results.
+              </p>
+              <ul class="guide-list">
+                <li>
+                  <strong>Languages</strong> narrow results to Japanese, English, or machine
+                  translation releases. Choose more than one to include them together.
+                </li>
+                <li>
+                  <strong>Tags</strong> stack filters. Match all requires a game to have
+                  every selected tag. Match any includes games with at least one.
+                </li>
+                <li>
+                  <strong>Total views</strong> sets a minimum view count. Sort by recently
+                  updated, newest, most viewed, or 7 Days Popular.
+                </li>
+                <li>
+                  <strong>Blacklisted tags</strong> hide matching games from results and the
+                  home page. Remove a tag from the blacklist to bring those games back.
+                </li>
+                <li>
+                  <strong>Saved filters</strong> store the current search, language, tag,
+                  view, and sort setup. Apply one later to restore that setup.
+                </li>
+                <li>
+                  <strong>Favorites</strong> keeps game pages you want to revisit. Favorites
+                  does not download anything. Add a game to Queue when you want its files.
+                </li>
+              </ul>
+            </section>
+
+            <section
+              class="guide-section"
+              id="guide-queue"
+              data-guide-section="queue"
+              tabindex="-1"
+              hidden
+            >
+              <h3 class="guide-section-title">Queue and downloads</h3>
+              <p>
+                Queue turns a game page or direct mirror link into downloads. Paste one link
+                per line in Add a download. Links already in the queue are skipped.
+              </p>
+              <ul class="guide-list">
+                <li>
+                  For a game page, RyuuDM reads the available mirrors and tries them in
+                  Host priority order. A dead host is skipped.
+                </li>
+                <li>
+                  At the same time in Settings sets how many downloads run together. Pause
+                  all stops them. Resume all continues from saved progress.
+                </li>
+                <li>
+                  When a download fails, open the row to see Failed attempts. Retry this
+                  host tries only that mirror. Retry all starts again from your host
+                  priority.
+                </li>
+                <li>
+                  Extraction runs as a queue job after an archive finishes. If it fails or
+                  stops, use Retry extract on the queue row or Extract in Library.
+                </li>
+                <li>
+                  Paused and unfinished downloads and archives are saved in the queue when
+                  you close RyuuDM.
+                </li>
+              </ul>
+            </section>
+
+            <section
+              class="guide-section"
+              id="guide-library"
+              data-guide-section="library"
+              tabindex="-1"
+              hidden
+            >
+              <h3 class="guide-section-title">Library and Favorites</h3>
+              <p>
+                Library lists finished downloads. Favorites lists game pages you saved to
+                revisit. A game can be in one or both.
+              </p>
+              <ul class="guide-list">
+                <li>
+                  <strong>Ready</strong> means the downloaded file or extracted folder still
+                  exists.
+                </li>
+                <li>
+                  <strong>Needs extraction</strong> means the archive finished but has not
+                  been extracted yet. Use Extract to try again.
+                </li>
+                <li>
+                  <strong>Files missing</strong> means the saved file was moved or deleted
+                  outside RyuuDM. Open the game page to download it again.
+                </li>
+                <li>
+                  <strong>Open folder</strong> opens the game's download folder. Open page
+                  opens its source page in your browser.
+                </li>
+                <li>
+                  <strong>Update available</strong> appears after Check for changes finds a
+                  newer source page. It does not change or delete your downloaded files.
+                </li>
+                <li>
+                  <strong>Remove</strong> removes only the Library entry. Files on disk stay
+                  where they are.
+                </li>
+              </ul>
+            </section>
+
+            <section
+              class="guide-section"
+              id="guide-checks"
+              data-guide-section="checks"
+              tabindex="-1"
+              hidden
+            >
+              <h3 class="guide-section-title">Source checks</h3>
+              <p>
+                Check for changes compares saved Ryuugames game pages with the version
+                RyuuDM last saw. It runs only when you click it, in Library or Favorites.
+              </p>
+              <ul class="guide-list">
+                <li>
+                  Each game page is requested once, even when it is both downloaded and
+                  favorited. Direct mirror links are skipped.
+                </li>
+                <li>
+                  RyuuDM compares the post, title, modified date, and file size. An Update
+                  available badge shows what changed.
+                </li>
+                <li>
+                  Updates are informational. RyuuDM does not replace files or start
+                  downloads automatically.
+                </li>
+                <li>
+                  If a page cannot be reached, its entry shows Check failed. Retry failed
+                  checks retries only the entries that failed.
+                </li>
+                <li>
+                  Check errors do not remove an earlier update badge or touch your files.
+                </li>
+              </ul>
+            </section>
+
+            <section
+              class="guide-section"
+              id="guide-connection"
+              data-guide-section="connection"
+              tabindex="-1"
+              hidden
+            >
+              <h3 class="guide-section-title">Connection modes</h3>
+              <p>
+                Connection mode controls how RyuuDM reaches the catalog and game pages.
+                Mirror downloads follow a separate switch.
+              </p>
+              <ul class="guide-list">
+                <li>
+                  <strong>Direct</strong> uses your normal connection.
+                </li>
+                <li>
+                  <strong>Built-in bypass</strong> runs on this computer. It resolves names
+                  with DNS-over-HTTPS and splits the first TLS packet to get past DNS and
+                  SNI blocking. Nothing goes through a relay server.
+                </li>
+                <li>
+                  <strong>Custom proxy</strong> sends catalog requests through an http:// or
+                  socks5h:// address. Use socks5h:// when DNS should go through the proxy
+                  too.
+                </li>
+                <li>
+                  <strong>Apply to mirror downloads</strong> sends file downloads through
+                  the same mode. Leave it off unless mirrors are blocked, since a slow
+                  proxy also slows large files.
+                </li>
+                <li>
+                  <strong>Test connection</strong> checks whether the catalog is reachable.
+                  If it fails, try Built-in bypass before changing host priority.
+                </li>
+              </ul>
+            </section>
+
+            <section
+              class="guide-section"
+              id="guide-updates"
+              data-guide-section="updates"
+              tabindex="-1"
+              hidden
+            >
+              <h3 class="guide-section-title">Updates</h3>
+              <p>
+                RyuuDM can check GitHub releases for a newer version. It asks before
+                downloading anything and never restarts on its own.
+              </p>
+              <ul class="guide-list">
+                <li>
+                  <strong>Check for updates automatically</strong> checks shortly after
+                  launch and every six hours while the app stays open. Turn it off in
+                  Settings if you prefer manual checks.
+                </li>
+                <li>
+                  When an update is found, choose <strong>Download update</strong>. After it
+                  finishes, choose <strong>Restart and update</strong> to install it. Later
+                  hides the notice; you can still update from Settings.
+                </li>
+                <li>
+                  Installed builds download and install updates in the app. Portable builds
+                  open the GitHub release page so you can download the new portable file
+                  yourself.
+                </li>
+                <li>
+                  Updates need an internet connection to GitHub. If a check fails, try
+                  Check for updates again or use Release page in Settings.
+                </li>
+              </ul>
+            </section>
+
+            <section
+              class="guide-section"
+              id="guide-troubleshooting"
+              data-guide-section="troubleshooting"
+              tabindex="-1"
+              hidden
+            >
+              <h3 class="guide-section-title">When something fails</h3>
+              <p>
+                Most failures have a specific cause. Check the matching step before
+                changing settings.
+              </p>
+              <ul class="guide-list">
+                <li>
+                  <strong>Catalog does not load:</strong> try Built-in bypass in Connection
+                  modes. Your network may be blocking the library site.
+                </li>
+                <li>
+                  <strong>Every mirror fails:</strong> open the failed queue row and read
+                  Failed attempts. Use Retry this host for one mirror or Retry all to try
+                  every host again.
+                </li>
+                <li>
+                  <strong>Extraction fails:</strong> use Retry extract in the queue or
+                  Library. If it keeps failing, open Settings and choose Open logs.
+                </li>
+                <li>
+                  <strong>Source check fails:</strong> use Retry failed checks when your
+                  connection recovers. An expired source certificate is a site problem, not
+                  a file problem.
+                </li>
+                <li>
+                  <strong>Need details:</strong> open Settings and choose Open logs. Logs,
+                  queue data, and settings stay in %APPDATA%\ryuudm on this computer.
+                </li>
+              </ul>
+            </section>
+          </div>
         </div>
       </div>
     </dialog>
