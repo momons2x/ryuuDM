@@ -27,11 +27,11 @@ Windows 10 or 11, 64-bit. The app needs an internet connection and the system `c
 
 ### Installer
 
-Download `RyuuDM-Setup-0.5.1.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
+Download `RyuuDM-Setup-0.6.0.exe` from [Releases](https://github.com/momons2x/ryuuDM/releases/latest) and run it. It installs for your user by default, so it does not need an administrator account.
 
 ### Portable
 
-Download `RyuuDM-0.5.1-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
+Download `RyuuDM-0.6.0-portable.exe` from the same release and run it. Nothing is installed. Settings and queue data still live in `%APPDATA%\ryuudm`.
 
 The builds are not code-signed, so Windows SmartScreen may show a warning. Use "More info" then "Run anyway" if you downloaded the file from this repository and trust it.
 
@@ -65,7 +65,7 @@ In-app updates read the `latest.yml` file attached to the latest non-draft, non-
 7. Upload `RyuuDM-Setup-X.Y.Z.exe`, `RyuuDM-Setup-X.Y.Z.exe.blockmap`, `latest.yml`, and `RyuuDM-X.Y.Z-portable.exe` to the release, then publish it.
 8. Open `https://github.com/momons2x/ryuuDM/releases/latest/download/latest.yml` and confirm it returns the new version.
 
-The `v0.5.1` release does not include `latest.yml`. Add the file to the next release and upload it with every update.
+Starting with `v0.6.0`, every release must include `latest.yml` for in-app updates to work.
 
 ## Import links
 
