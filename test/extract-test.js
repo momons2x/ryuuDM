@@ -20,9 +20,10 @@ assert.equal(isArchivePath("game.txt"), false);
 assert.equal(isArchivePath(""), false);
 
 function makeArchive(exe, cwd, archivePath, sourceName, password, extraArgs = []) {
+  const passwordArgs = password ? ["-p" + password] : [];
   const result = spawnSync(
     exe,
-    ["a", "-tzip", ...extraArgs, "-p" + password, archivePath, sourceName],
+    ["a", "-tzip", ...extraArgs, ...passwordArgs, archivePath, sourceName],
     { cwd, windowsHide: true, encoding: "utf8" }
   );
   assert.equal(
@@ -48,6 +49,27 @@ function makeArchive(exe, cwd, archivePath, sourceName, password, extraArgs = []
   const extracted = path.join(targetDir, "hello.txt");
   assert.equal(fs.existsSync(extracted), true);
   assert.equal(fs.readFileSync(extracted, "utf8"), payload);
+
+  const sourcePassword = "otomi-games.com";
+  const sourceArchive = path.join(root, "otomi.zip");
+  makeArchive(exe, sourceDir, sourceArchive, "hello.txt", sourcePassword);
+  const sourceTarget = path.join(root, "Source Password");
+  await extractArchive({
+    archivePath: sourceArchive,
+    targetDir: sourceTarget,
+    password: sourcePassword,
+  });
+  assert.equal(fs.readFileSync(path.join(sourceTarget, "hello.txt"), "utf8"), payload);
+
+  const openArchive = path.join(root, "open.zip");
+  makeArchive(exe, sourceDir, openArchive, "hello.txt", "");
+  const openTarget = path.join(root, "No Password");
+  await extractArchive({
+    archivePath: openArchive,
+    targetDir: openTarget,
+    password: "",
+  });
+  assert.equal(fs.readFileSync(path.join(openTarget, "hello.txt"), "utf8"), payload);
 
   let childSeen = false;
   const progress = [];

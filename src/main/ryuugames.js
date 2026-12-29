@@ -202,6 +202,78 @@ function parseMirrorGroups(html) {
   return mirrors.length ? [{ name: "Mirrors", mirrors }] : [];
 }
 
+function buttonIdentity(button) {
+  return [button.postId, button.shortcodeId, button.key, button.label].join("|");
+}
+
+function parseButtonGroups(html, seenButtons) {
+  const source = String(html || "");
+  const rows = source
+    .split(/<div\b[^>]*class="[^"]*\bryuu-sl-split-row\b[^"]*"[^>]*>/i)
+    .slice(1);
+  const groups = [];
+
+  for (const row of rows) {
+    const nameMatch = row.match(
+      /<span[^>]*class="[^"]*\bryuu-sl-split-title\b[^"]*"[^>]*>([\s\S]*?)<\/span>/i
+    );
+    const name = normalizeServerName(nameMatch ? nameMatch[1] : "");
+    const buttons = [];
+
+    for (const button of parseMirrorButtons(row)) {
+      if (!button.label) continue;
+      const id = buttonIdentity(button);
+      if (seenButtons.has(id)) continue;
+      seenButtons.add(id);
+      buttons.push(button);
+    }
+
+    if (buttons.length) groups.push({ name, buttons });
+  }
+
+  if (!groups.length) {
+    const buttons = [];
+    for (const button of parseMirrorButtons(source)) {
+      if (!button.label) continue;
+      const id = buttonIdentity(button);
+      if (seenButtons.has(id)) continue;
+      seenButtons.add(id);
+      buttons.push(button);
+    }
+    if (buttons.length) groups.push({ name: "Mirrors", buttons });
+  }
+
+  return groups;
+}
+
+function parseResolveGroups(html) {
+  const source = String(html || "");
+  const pattern =
+    /<div\b[^>]*class="[^"]*\bryuu-sl-custom-section\b[^"]*"[^>]*>([\s\S]*?)(?=<div\b[^>]*class="[^"]*\bryuu-sl-custom-section\b|$)/gi;
+  const blocks = [];
+  let match;
+  while ((match = pattern.exec(source))) {
+    const block = match[1];
+    const titleMatch = block.match(
+      /<p\b[^>]*class="[^"]*\bryuu-sl-custom-section-title\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i
+    );
+    const section = htmlToText(titleMatch ? titleMatch[1] : "")
+      .replace(/\s+/g, " ")
+      .trim();
+    blocks.push({ section, html: block });
+  }
+  if (!blocks.length) blocks.push({ section: "", html: source });
+
+  const seenButtons = new Set();
+  const groups = [];
+  for (const block of blocks) {
+    for (const group of parseButtonGroups(block.html, seenButtons)) {
+      groups.push({ name: group.name, section: block.section, buttons: group.buttons });
+    }
+  }
+  return groups;
+}
+
 function parseMirrorSections(html) {
   const source = String(html || "");
   const pattern =
@@ -437,61 +509,78 @@ async function resolveGame(rawUrl, { onProgress } = {}) {
     );
   }
 
-  const buttons = parseMirrorButtons(page.text);
-  if (!buttons.length) {
-    throw new Error("No download mirrors found on this page");
-  }
-
+  const groups = parseResolveGroups(page.text);
   const title = parseTitle(page.text);
   const size = parseSize(page.text);
+  if (!groups.length) {
+    const error = new Error("No download mirrors found on this page");
+    error.title = title;
+    error.size = size;
+    throw error;
+  }
 
   const mirrors = [];
+  const groupsOut = [];
   const failures = [];
   const seen = new Set();
-  for (const button of buttons) {
-    if (onProgress) onProgress("Resolving " + button.label);
-    let hostUrl = null;
-    try {
-      const response = await postForm(
-        "https://www.ryuugames.com/processing/",
-        {
-          ryuu_sl_action: "process",
-          post_id: button.postId,
-          shortcode_id: button.shortcodeId,
-          link_key: button.key,
-        },
-        { referer: pageUrl }
-      );
-      hostUrl = parseHostField(response.text);
-      if (!hostUrl) throw new Error("The mirror link was empty");
-    } catch (error) {
-      failures.push({
-        label: button.label || "Mirror",
-        host: "",
-        stage: "page",
-        message: (error && error.message) || "Could not resolve this mirror link",
-      });
-      continue;
-    }
+  for (const group of groups) {
+    const groupMirrors = [];
+    for (const button of group.buttons) {
+      if (onProgress) onProgress("Resolving " + button.label);
+      let hostUrl = null;
+      try {
+        const response = await postForm(
+          "https://www.ryuugames.com/processing/",
+          {
+            ryuu_sl_action: "process",
+            post_id: button.postId,
+            shortcode_id: button.shortcodeId,
+            link_key: button.key,
+          },
+          { referer: pageUrl }
+        );
+        hostUrl = parseHostField(response.text);
+        if (!hostUrl) throw new Error("The mirror link was empty");
+      } catch (error) {
+        failures.push({
+          label: button.label || "Mirror",
+          host: "",
+          stage: "page",
+          message: (error && error.message) || "Could not resolve this mirror link",
+          group: group.name,
+          section: group.section,
+        });
+        continue;
+      }
 
-    if (seen.has(hostUrl)) continue;
-    seen.add(hostUrl);
-    mirrors.push({
-      label: button.label,
-      key: button.key,
-      url: hostUrl,
-      host: hostFromUrl(hostUrl),
-    });
-    await new Promise((resolve) => setTimeout(resolve, 250));
+      if (seen.has(hostUrl)) continue;
+      seen.add(hostUrl);
+      const mirror = {
+        label: button.label,
+        key: button.key,
+        url: hostUrl,
+        host: hostFromUrl(hostUrl),
+        group: group.name,
+        section: group.section,
+      };
+      mirrors.push(mirror);
+      groupMirrors.push(mirror);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    if (groupMirrors.length) {
+      groupsOut.push({ name: group.name, section: group.section, mirrors: groupMirrors });
+    }
   }
 
   if (!mirrors.length) {
     const error = new Error("Mirror links could not be resolved");
     error.failures = failures;
+    error.title = title;
+    error.size = size;
     throw error;
   }
 
-  return { pageUrl, title, size, mirrors, failures };
+  return { pageUrl, title, size, mirrors, groups: groupsOut, failures };
 }
 
 module.exports = {
@@ -504,5 +593,6 @@ module.exports = {
   parseGamePost,
   parseMirrorGroups,
   parseMirrorSections,
+  parseResolveGroups,
   htmlToText,
 };

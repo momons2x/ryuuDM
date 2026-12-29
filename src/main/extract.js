@@ -41,6 +41,16 @@ function resolveSevenZip() {
   throw new Error("7-Zip was not found");
 }
 
+function normalizePassword(password) {
+  if (password === undefined) return ARCHIVE_PASSWORD;
+  if (password === null) return "";
+  return String(password).replace(/[\r\n]/g, "");
+}
+
+function passwordArgs(password) {
+  return password ? ["-p" + password] : [];
+}
+
 function redact(text, password) {
   let value = String(text || "");
   if (password) value = value.split(password).join("***");
@@ -143,7 +153,7 @@ function isSafeEntry(entry) {
 async function assertSafeEntries(exe, archivePath, password) {
   const output = await runSevenZip(
     exe,
-    ["l", "-slt", "-p" + password, archivePath],
+    ["l", "-slt", ...passwordArgs(password), archivePath],
     { timeout: LIST_TIMEOUT, password }
   );
   let inEntries = false;
@@ -175,14 +185,15 @@ async function extractArchive({
   if (!data.isFile()) throw new Error("Archive is not a file");
 
   const exe = resolveSevenZip();
-  await assertSafeEntries(exe, archivePath, password);
+  const archivePassword = normalizePassword(password);
+  await assertSafeEntries(exe, archivePath, archivePassword);
   await fs.promises.mkdir(targetDir, { recursive: true });
 
   log.info("Extracting archive " + path.basename(archivePath));
   await runSevenZip(
     exe,
-    ["x", "-y", "-bsp1", "-p" + password, "-o" + targetDir, archivePath],
-    { password, onProgress, onChild }
+    ["x", "-y", "-bsp1", ...passwordArgs(archivePassword), "-o" + targetDir, archivePath],
+    { password: archivePassword, onProgress, onChild }
   );
   log.info("Extracted archive to " + targetDir);
   return { targetDir };
