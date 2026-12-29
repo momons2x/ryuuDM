@@ -13,7 +13,10 @@ contextBridge.exposeInMainWorld("ryuudm", {
   openUpdateRelease: () => ipcRenderer.invoke("update:open-release"),
 
   getJobs: () => ipcRenderer.invoke("jobs:get"),
-  addJob: (input) => ipcRenderer.invoke("job:add", input),
+  searchSources: (query) => ipcRenderer.invoke("sources:search", query),
+  resolveSource: (sourceId, candidate) =>
+    ipcRenderer.invoke("sources:resolve", sourceId, candidate || {}),
+  addJob: (input, options) => ipcRenderer.invoke("job:add", input, options || {}),
   pauseJob: (id) => ipcRenderer.invoke("job:pause", id),
   resumeJob: (id) => ipcRenderer.invoke("job:resume", id),
   retryJob: (id, options) => ipcRenderer.invoke("job:retry", id, options || {}),

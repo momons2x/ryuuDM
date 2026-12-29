@@ -18,6 +18,15 @@ const { Downloader, isSupportedLink } = require("./downloader");
 const { browse, homeSections, searchTags } = require("./discover");
 const { getGameDetails, getGameSource } = require("./ryuugames");
 const { Library } = require("./library");
+const {
+  isKnownSourcePageUrl,
+  normalizeFallbackSources,
+} = require("./sources/registry");
+const {
+  normalizePreferredSource,
+  resolveSourceOption,
+  searchSourceOptions,
+} = require("./source-finder");
 const { linkKey, isRyuugamesPage } = require("./links");
 const { runSavedUpdateCheck, failedTargetKeys } = require("./saved-updates");
 const { UpdateService, detectUpdateMode } = require("./updater");
@@ -63,7 +72,7 @@ let networkApplyQueue = Promise.resolve();
 const previousJobStatuses = new Map();
 
 function activeJobState(job) {
-  return ["downloading", "resolving", "extracting"].includes(job && job.status);
+  return ["downloading", "resolving", "verifying", "extracting"].includes(job && job.status);
 }
 
 function updateTaskbarProgress(jobs) {
@@ -518,6 +527,9 @@ function registerIpc() {
     if (patch && Array.isArray(patch.blacklistedTags)) {
       allowed.blacklistedTags = cleanBlacklistedTags(patch.blacklistedTags);
     }
+    if (patch && Array.isArray(patch.fallbackSources)) {
+      allowed.fallbackSources = normalizeFallbackSources(patch.fallbackSources);
+    }
     if (patch && typeof patch.hasSeenWelcome === "boolean") {
       allowed.hasSeenWelcome = patch.hasSeenWelcome;
     }
@@ -596,7 +608,7 @@ function registerIpc() {
     const entry = libraryStore.get(String(key || ""));
     if (!entry) return false;
     try {
-      const url = new URL(entry.input);
+      const url = new URL(entry.sourceUrl || entry.input);
       if (url.protocol !== "http:" && url.protocol !== "https:") return false;
       shell.openExternal(url.href);
       return true;
@@ -686,14 +698,29 @@ function registerIpc() {
     });
   });
 
-  ipcMain.handle("job:add", (_event, input) => {
+  ipcMain.handle("sources:search", (_event, query) =>
+    searchSourceOptions(downloader.engine, store.getSettings(), query)
+  );
+
+  ipcMain.handle("sources:resolve", (_event, sourceId, candidate) =>
+    resolveSourceOption(downloader.engine, sourceId, candidate)
+  );
+
+  ipcMain.handle("job:add", (_event, input, options) => {
     const value = String(input || "").trim();
     if (!value) throw new Error("Paste a link first");
     if (!isSupportedLink(value)) {
       throw new Error("Only Ryuugames pages and supported mirror links work here");
     }
-    const result = downloader.add(value);
-    return { id: result.job.id, duplicate: result.duplicate };
+    const preferred = normalizePreferredSource(value, options);
+    const result = preferred
+      ? downloader.addFromSource(value, preferred)
+      : downloader.add(value);
+    return {
+      id: result.job.id,
+      duplicate: result.duplicate,
+      applied: Boolean(result.applied),
+    };
   });
 
   ipcMain.handle("job:pause", (_event, id) => downloader.pause(id));
@@ -712,8 +739,7 @@ function registerIpc() {
     try {
       const url = new URL(String(value || "").trim());
       if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-      const host = url.hostname.toLowerCase();
-      if (host !== "ryuugames.com" && !host.endsWith(".ryuugames.com")) return false;
+      if (!isKnownSourcePageUrl(url.href)) return false;
       shell.openExternal(url.href);
       return true;
     } catch {
@@ -780,7 +806,10 @@ async function start() {
   }
 
   nativeTheme.themeSource = normalizedTheme(store.getSettings().theme);
-  downloader = new Downloader({ getSettings: () => store.getSettings() });
+  downloader = new Downloader({
+    getSettings: () => store.getSettings(),
+    getParentWindow: () => mainWindow,
+  });
   downloader.restore(store.loadJobs());
   libraryStore = new Library(app.getPath("userData"));
   libraryStore.load();
