@@ -1,4 +1,3 @@
-const fs = require("node:fs");
 const path = require("node:path");
 
 const { DEFAULT_NETWORK, normalizeNetwork } = require("./network/config");
@@ -11,36 +10,65 @@ const {
   normalizeFavorites,
   normalizeFilterPresets,
 } = require("./preferences");
-const log = require("./log");
+const { SCHEMA_VERSIONS, loadMigratedJson } = require("./data-migrations");
+const { writeJsonFile } = require("./data-files");
+const {
+  defaultFallbackSources,
+  normalizeFallbackSources,
+} = require("./sources/registry");
+
+function defaultSettings(downloadsDir) {
+  return {
+    downloadDir: path.join(downloadsDir, "RyuuDM"),
+    blacklistedTags: [],
+    hasSeenWelcome: false,
+    theme: "light",
+    network: { ...DEFAULT_NETWORK },
+    hostPriority: [
+      "PixelDrain",
+      "Mediafire",
+      "Buzzheavier",
+      "VikingFile",
+      "RyuuCloud",
+      "Mega",
+      "Datanodes",
+    ],
+    fallbackSources: defaultFallbackSources(),
+    ...preferenceDefaults(),
+  };
+}
 
 class Store {
   constructor(userDataDir, downloadsDir) {
     this.dir = userDataDir;
     this.settingsPath = path.join(userDataDir, "settings.json");
     this.jobsPath = path.join(userDataDir, "jobs.json");
-    this.settings = this.read(this.settingsPath, {
-      downloadDir: path.join(downloadsDir, "RyuuDM"),
-      blacklistedTags: [],
-      hasSeenWelcome: false,
-      theme: "light",
-      network: { ...DEFAULT_NETWORK },
-      hostPriority: [
-        "PixelDrain",
-        "Mediafire",
-        "Buzzheavier",
-        "VikingFile",
-        "RyuuCloud",
-        "Mega",
-        "Datanodes",
-      ],
-      ...preferenceDefaults(),
+    this.defaults = defaultSettings(downloadsDir);
+
+    const loaded = loadMigratedJson({
+      filePath: this.settingsPath,
+      currentVersion: SCHEMA_VERSIONS.settings,
+      validate: (raw) => Boolean(raw) && typeof raw === "object" && !Array.isArray(raw),
+      getVersion: (raw) => Number(raw.schemaVersion) || 0,
+      migrate: (raw) => ({
+        ...raw,
+        schemaVersion: SCHEMA_VERSIONS.settings,
+        fallbackSources:
+          raw.fallbackSources === undefined ? defaultFallbackSources() : raw.fallbackSources,
+      }),
     });
+    this.settings = loaded.ok ? { ...this.defaults, ...loaded.data } : this.defaults;
     this.normalizeSettings();
+    if (loaded.ok && (loaded.migrated || loaded.recovered)) {
+      writeJsonFile(this.settingsPath, this.settings);
+    }
+
     this._jobsTimer = null;
     this._pendingJobs = null;
   }
 
   normalizeSettings() {
+    this.settings.schemaVersion = SCHEMA_VERSIONS.settings;
     this.settings.network = normalizeNetwork(this.settings.network);
     this.settings.downloadConcurrency = normalizeConcurrency(this.settings.downloadConcurrency);
     this.settings.autoExtract = normalizeAutoExtract(this.settings.autoExtract);
@@ -48,34 +76,7 @@ class Store {
     this.settings.autoCheckUpdates = normalizeAutoCheckUpdates(this.settings.autoCheckUpdates);
     this.settings.favorites = normalizeFavorites(this.settings.favorites);
     this.settings.filterPresets = normalizeFilterPresets(this.settings.filterPresets);
-  }
-
-  read(file, fallback) {
-    try {
-      const raw = fs.readFileSync(file, "utf8");
-      const parsed = JSON.parse(raw);
-      return { ...fallback, ...parsed };
-    } catch (error) {
-      if (error.code !== "ENOENT") log.error("Could not read " + file, error);
-      return fallback;
-    }
-  }
-
-  write(file, data) {
-    const tmp = file + ".tmp";
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const payload = JSON.stringify(data, null, 2);
-      fs.writeFileSync(tmp, payload, "utf8");
-      try {
-        fs.renameSync(tmp, file);
-      } catch {
-        fs.writeFileSync(file, payload, "utf8");
-        fs.rmSync(tmp, { force: true });
-      }
-    } catch (error) {
-      log.error("Could not write " + file, error);
-    }
+    this.settings.fallbackSources = normalizeFallbackSources(this.settings.fallbackSources);
   }
 
   getSettings() {
@@ -85,19 +86,26 @@ class Store {
   updateSettings(patch) {
     this.settings = { ...this.settings, ...patch };
     this.normalizeSettings();
-    this.write(this.settingsPath, this.settings);
+    writeJsonFile(this.settingsPath, this.settings);
     return this.settings;
   }
 
   loadJobs() {
-    try {
-      const raw = fs.readFileSync(this.jobsPath, "utf8");
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (error) {
-      if (error.code !== "ENOENT") log.error("Could not read " + this.jobsPath, error);
-      return [];
-    }
+    const loaded = loadMigratedJson({
+      filePath: this.jobsPath,
+      currentVersion: SCHEMA_VERSIONS.jobs,
+      validate: (raw) =>
+        Array.isArray(raw) ||
+        (Boolean(raw) && typeof raw === "object" && Array.isArray(raw.jobs)),
+      getVersion: (raw) => (Array.isArray(raw) ? 0 : Number(raw.schemaVersion) || 0),
+      migrate: (raw) => ({
+        schemaVersion: SCHEMA_VERSIONS.jobs,
+        jobs: Array.isArray(raw) ? raw : raw.jobs || [],
+      }),
+    });
+    if (!loaded.ok) return [];
+    if (Array.isArray(loaded.data)) return loaded.data;
+    return Array.isArray(loaded.data.jobs) ? loaded.data.jobs : [];
   }
 
   saveJobs(jobs) {
@@ -114,7 +122,10 @@ class Store {
     if (!this._pendingJobs) return;
     const jobs = this._pendingJobs;
     this._pendingJobs = null;
-    this.write(this.jobsPath, jobs.map(this.toStoredJob));
+    writeJsonFile(this.jobsPath, {
+      schemaVersion: SCHEMA_VERSIONS.jobs,
+      jobs: jobs.map(this.toStoredJob),
+    });
   }
 
   toStoredJob(job) {
@@ -144,10 +155,17 @@ class Store {
       tried: job.tried,
       failures: Array.isArray(job.failures) ? job.failures.slice(-20) : [],
       targetHost: job.targetHost || null,
+      sourceId: job.sourceId || null,
+      sourceLabel: job.sourceLabel || null,
+      sourceUrl: job.sourceUrl || null,
+      preferredSourceId: job.preferredSourceId || null,
+      preferredSourceUrl: job.preferredSourceUrl || null,
+      preferredSourceTitle: job.preferredSourceTitle || null,
+      archivePassword: typeof job.archivePassword === "string" ? job.archivePassword : null,
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
     };
   }
 }
 
-module.exports = { Store };
+module.exports = { Store, defaultSettings };

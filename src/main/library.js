@@ -1,12 +1,18 @@
-const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 
 const { isRyuugamesPage, hostFromUrl, linkKey } = require("./links");
 const { UPDATE_REASONS, normalizeLatestSource } = require("./source-updates");
+const { SCHEMA_VERSIONS, loadMigratedJson } = require("./data-migrations");
+const { writeJsonFile } = require("./data-files");
+const {
+  PRIMARY_SOURCE,
+  sourceArchivePassword,
+  sourceMeta,
+} = require("./sources/registry");
 const log = require("./log");
 
-const LIBRARY_VERSION = 1;
+const LIBRARY_VERSION = SCHEMA_VERSIONS.library;
 const MAX_PATH_LENGTH = 4096;
 
 function cleanText(value, limit) {
@@ -50,6 +56,22 @@ function isHttpUrl(value) {
   }
 }
 
+function cleanSourceId(value) {
+  const meta = sourceMeta(value);
+  return meta ? meta.id : PRIMARY_SOURCE.id;
+}
+
+function cleanArchivePassword(value, sourceId) {
+  if (typeof value === "string") return value.replace(/[\r\n]/g, "").slice(0, 200);
+  return sourceArchivePassword(sourceId) || "";
+}
+
+function cleanSourceUrl(value, fallback) {
+  const text = String(value || "").trim();
+  if (isHttpUrl(text)) return text.slice(0, 2000);
+  return fallback;
+}
+
 function normalizeEntry(raw, now = Date.now()) {
   if (!raw || typeof raw !== "object") return null;
   const input = String(raw.input || "").trim().slice(0, 2000);
@@ -60,6 +82,8 @@ function normalizeEntry(raw, now = Date.now()) {
   const downloadedAt = positiveNumber(raw.downloadedAt, positiveNumber(raw.updatedAt, now));
   const createdAt = positiveNumber(raw.createdAt, downloadedAt);
   const updateReason = UPDATE_REASONS.has(raw.updateReason) ? raw.updateReason : "";
+  const sourceId = cleanSourceId(raw.sourceId);
+  const source = sourceMeta(sourceId) || PRIMARY_SOURCE;
 
   return {
     key,
@@ -67,6 +91,10 @@ function normalizeEntry(raw, now = Date.now()) {
     title: cleanText(raw.title, 300) || "Game",
     cover: cleanCover(raw.cover),
     host: cleanText(raw.host, 80),
+    sourceId,
+    sourceLabel: cleanText(raw.sourceLabel, 80) || source.label,
+    sourceUrl: cleanSourceUrl(raw.sourceUrl, input),
+    archivePassword: cleanArchivePassword(raw.archivePassword, sourceId),
     sizeText: cleanText(raw.sizeText, 60),
     downloadedAt,
     archivePath: cleanPath(raw.archivePath),
@@ -116,6 +144,8 @@ function completionEntry(job, existing, now = Date.now()) {
   if (!archivePath && !extractDir && looksLikeArchive(filePath)) {
     archivePath = filePath;
   }
+  const sourceId = cleanSourceId(job.sourceId);
+  const source = sourceMeta(sourceId) || PRIMARY_SOURCE;
 
   return {
     key,
@@ -123,6 +153,10 @@ function completionEntry(job, existing, now = Date.now()) {
     title: cleanText(job.title || job.filename, 300) || "Game",
     cover: existing ? cleanCover(existing.cover) : "",
     host: cleanText(job.host, 80),
+    sourceId,
+    sourceLabel: cleanText(job.sourceLabel, 80) || source.label,
+    sourceUrl: cleanSourceUrl(job.sourceUrl, input),
+    archivePassword: cleanArchivePassword(job.archivePassword, sourceId),
     sizeText: cleanText(job.sizeText, 60),
     downloadedAt: now,
     archivePath,
@@ -181,45 +215,42 @@ class Library {
   }
 
   load() {
-    try {
-      const raw = fs.readFileSync(this.filePath, "utf8");
+    const loaded = loadMigratedJson({
+      filePath: this.filePath,
+      currentVersion: LIBRARY_VERSION,
+      validate: (raw) =>
+        Array.isArray(raw) ||
+        (Boolean(raw) && typeof raw === "object" && Array.isArray(raw.entries)),
+      getVersion: (raw) => (Array.isArray(raw) ? 0 : Number(raw.version) || 0),
+      migrate: (raw) => ({
+        version: LIBRARY_VERSION,
+        entries: Array.isArray(raw) ? raw : raw.entries || [],
+      }),
+    });
+
+    if (loaded.ok) {
       this.existed = true;
-      const parsed = JSON.parse(raw);
-      const list = Array.isArray(parsed)
-        ? parsed
-        : parsed && Array.isArray(parsed.entries)
-          ? parsed.entries
-          : [];
+      const list = Array.isArray(loaded.data) ? loaded.data : loaded.data.entries || [];
       this.entries = normalizeEntries(list);
-    } catch (error) {
-      if (error && error.code === "ENOENT") {
-        this.existed = false;
-        this.entries = [];
-      } else {
-        this.existed = true;
-        this.entries = [];
-        log.error("Could not read library", error);
-      }
+      if (loaded.migrated || loaded.recovered) this.write();
+    } else if (loaded.existed) {
+      this.existed = true;
+      this.entries = [];
+      log.error("Could not read library", loaded.error || new Error("Invalid library data"));
+    } else {
+      this.existed = false;
+      this.entries = [];
     }
     return this.list();
   }
 
   write() {
-    const tmp = this.filePath + ".tmp";
-    const payload = JSON.stringify({ version: LIBRARY_VERSION, entries: this.entries }, null, 2);
-    try {
-      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      fs.writeFileSync(tmp, payload, "utf8");
-      try {
-        fs.renameSync(tmp, this.filePath);
-      } catch {
-        fs.writeFileSync(this.filePath, payload, "utf8");
-        fs.rmSync(tmp, { force: true });
-      }
-      this.existed = true;
-    } catch (error) {
-      log.error("Could not write library", error);
-    }
+    const written = writeJsonFile(this.filePath, {
+      version: LIBRARY_VERSION,
+      entries: this.entries,
+    });
+    if (written) this.existed = true;
+    return written;
   }
 
   list() {
@@ -266,6 +297,10 @@ class Library {
       Object.assign(entry, {
         downloadedAt: existing.downloadedAt,
         createdAt: existing.createdAt,
+        sourceId: existing.sourceId,
+        sourceLabel: existing.sourceLabel,
+        sourceUrl: existing.sourceUrl,
+        archivePassword: existing.archivePassword,
         sourcePostId: existing.sourcePostId,
         sourceModifiedAt: existing.sourceModifiedAt,
         sourceSize: existing.sourceSize,
