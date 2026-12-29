@@ -7,7 +7,19 @@ const { EventEmitter } = require("node:events");
 const { File, API } = require("megajs");
 
 const { resolveGame } = require("./ryuugames");
-const { resolveHost, hostLabel } = require("./hosts");
+const { resolveHost, hostLabel, isSupportedHost } = require("./hosts");
+const { createEngine } = require("./sources/engine");
+const {
+  PRIMARY_SOURCE,
+  enabledSourceIds,
+  isValidSourceId,
+  sourceArchivePassword,
+  sourceMeta,
+} = require("./sources/registry");
+const {
+  cancelKimochiVerification,
+  openKimochiVerification,
+} = require("./verify-window");
 const { USER_AGENT } = require("./curl");
 const { getProxyAgents } = require("./network/proxy-agent");
 const { createProxyFetch } = require("./network/proxy-fetch");
@@ -58,11 +70,85 @@ function isSupportedLink(input) {
   }
 }
 
-const FAILURE_STAGES = new Set(["page", "resolve", "download"]);
+const FAILURE_STAGES = new Set(["page", "resolve", "verify", "download"]);
 const MAX_JOB_FAILURES = 20;
+const TRANSIENT_ATTEMPTS = 3;
+const TRANSIENT_DELAY_MS = 500;
+const DISK_SPACE_MARGIN = 64 * 1024 * 1024;
+const TRANSIENT_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+const TRANSIENT_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "EPIPE",
+  "ECONNABORTED",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
+const VERIFY_STOP_CODES = new Set([
+  "VERIFY_CANCELLED",
+  "VERIFY_BUSY",
+  "VERIFY_UNAVAILABLE",
+  "VERIFY_INVALID_URL",
+]);
 
 function cleanFailureHost(value) {
   return String(value || "").replace(/^www\./i, "").toLowerCase().trim().slice(0, 120);
+}
+
+function cleanMetaText(value, limit = 80) {
+  return String(value == null ? "" : value).replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+function isTransientError(error) {
+  if (!error) return false;
+  if (error.code && VERIFY_STOP_CODES.has(error.code)) return false;
+  if (error.code && TRANSIENT_ERROR_CODES.has(String(error.code))) return true;
+  const message = String(error.message || error);
+  if (/paused|cancel|abort/i.test(message)) return false;
+  const match = message.match(/\bHTTP\s+(\d{3})\b/i);
+  if (match && TRANSIENT_HTTP_STATUSES.has(Number(match[1]))) return true;
+  return /socket hang up|ECONNRESET|ETIMEDOUT|EAI_AGAIN/i.test(message);
+}
+
+function titleFromInput(input) {
+  try {
+    const parts = new URL(String(input || "")).pathname.split("/").filter(Boolean);
+    const slug = decodeURIComponent(parts[parts.length - 1] || "");
+    return slug.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  } catch {
+    return "";
+  }
+}
+
+function hasEnoughDiskSpace(freeBytes, requiredBytes) {
+  if (!Number.isFinite(freeBytes) || freeBytes < 0) return true;
+  const required = Number.isFinite(requiredBytes) && requiredBytes > 0 ? requiredBytes : 0;
+  return freeBytes >= required + DISK_SPACE_MARGIN;
+}
+
+async function readFreeDiskBytes(dir) {
+  if (typeof fsp.statfs !== "function") return null;
+  try {
+    const stats = await fsp.statfs(dir);
+    const free = Number(stats.bavail) * Number(stats.bsize);
+    return Number.isFinite(free) ? free : null;
+  } catch {
+    return null;
+  }
+}
+
+async function removeFileQuietly(filePath) {
+  if (!filePath) return;
+  try {
+    await fsp.unlink(filePath);
+  } catch {}
+}
+
+function verificationErrorFrom(error, fallback = "Mirror verification failed") {
+  const message = (error && error.message) || fallback;
+  return message;
 }
 
 function failureMessage(value, fallback = "Download failed") {
@@ -95,7 +181,12 @@ function normalizeFailureEntry(entry) {
   const message = failureMessage(entry.message);
   const atDate = entry.at ? new Date(entry.at) : new Date();
   const at = Number.isFinite(atDate.getTime()) ? atDate.toISOString() : new Date().toISOString();
-  return { host, label, stage, message, at };
+  const sourceId = cleanMetaText(entry.sourceId, 40);
+  const meta = sourceMeta(sourceId);
+  const sourceLabel = cleanMetaText(entry.sourceLabel, 80) || (meta ? meta.label : "");
+  const group = cleanMetaText(entry.group, 120);
+  const section = cleanMetaText(entry.section, 120);
+  return { host, label, stage, message, sourceId, sourceLabel, group, section, at };
 }
 
 function normalizeJobFailures(list) {
@@ -118,7 +209,10 @@ function recordFailure(job, failure) {
       !(
         item.host === entry.host &&
         item.stage === entry.stage &&
-        item.label === entry.label
+        item.label === entry.label &&
+        (item.sourceId || "") === (entry.sourceId || "") &&
+        (item.group || "") === (entry.group || "") &&
+        (item.section || "") === (entry.section || "")
       )
   );
   next.push(entry);
@@ -195,16 +289,50 @@ const CONTENT_TYPES = {
   "application/x-zip-compressed": ".zip",
 };
 
+function preferredSourceFields(options) {
+  const safe = options && typeof options === "object" ? options : {};
+  const preferredSourceId =
+    isValidSourceId(safe.preferredSourceId) && safe.preferredSourceId !== PRIMARY_SOURCE.id
+      ? safe.preferredSourceId
+      : null;
+  const preferredSourceUrl =
+    preferredSourceId && typeof safe.preferredSourceUrl === "string"
+      ? safe.preferredSourceUrl.trim() || null
+      : preferredSourceId && typeof safe.sourceUrl === "string"
+        ? safe.sourceUrl.trim() || null
+        : null;
+  const preferredSourceTitle =
+    preferredSourceId && typeof safe.preferredSourceTitle === "string"
+      ? safe.preferredSourceTitle.trim().slice(0, 300) || null
+      : preferredSourceId && typeof safe.title === "string"
+        ? safe.title.trim().slice(0, 300) || null
+        : null;
+  return { preferredSourceId, preferredSourceUrl, preferredSourceTitle };
+}
+
 class Downloader extends EventEmitter {
   constructor({
     getSettings,
     resolveGame: resolveGameForDownload = resolveGame,
     resolveHost: resolveHostForDownload = resolveHost,
+    engine = null,
+    verifyKimochi = openKimochiVerification,
+    extractArchive: extractArchiveForJob = extractArchive,
+    getParentWindow = null,
+    retryDelay = null,
   }) {
     super();
     this.getSettings = getSettings;
     this.resolveGame = resolveGameForDownload;
     this.resolveHost = resolveHostForDownload;
+    this.engine = engine || createEngine();
+    this.verifyKimochi = verifyKimochi;
+    this.extractArchive = extractArchiveForJob;
+    this.getParentWindow = typeof getParentWindow === "function" ? getParentWindow : null;
+    this.retryDelay =
+      typeof retryDelay === "function"
+        ? retryDelay
+        : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     this.jobs = new Map();
     this.queue = [];
     this.active = new Set();
@@ -237,18 +365,43 @@ class Downloader extends EventEmitter {
     return null;
   }
 
-  add(input) {
+  add(input, options = {}) {
     const existing = this.findDuplicate(input);
     if (existing) return { job: existing, duplicate: true };
-    return { job: this.createJob(input), duplicate: false };
+    return { job: this.createJob(input, options), duplicate: false };
   }
 
-  createJob(input) {
+  addFromSource(input, options = {}) {
+    const existing = this.findDuplicate(input);
+    if (!existing) return this.add(input, options);
+    const { preferredSourceId } = preferredSourceFields(options);
+    const canReuse =
+      preferredSourceId &&
+      ["failed", "unsupported", "paused"].includes(existing.status) &&
+      !existing.pendingExtraction &&
+      !existing.extractWarning;
+    if (!canReuse) return { job: existing, duplicate: true, applied: false };
+    Object.assign(existing, preferredSourceFields(options), {
+      sourceId: null,
+      sourceLabel: null,
+      sourceUrl: null,
+      archivePassword: null,
+      descriptor: null,
+      targetHost: null,
+      tried: [],
+    });
+    this.retry(existing.id);
+    return { job: existing, duplicate: true, applied: true };
+  }
+
+  createJob(input, options = {}) {
     const id = "job_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+    const { preferredSourceId, preferredSourceUrl, preferredSourceTitle } =
+      preferredSourceFields(options);
     const job = {
       id,
       input,
-      title: null,
+      title: preferredSourceTitle,
       host: null,
       status: "pending",
       progress: 0,
@@ -269,6 +422,13 @@ class Downloader extends EventEmitter {
       failures: [],
       targetHost: null,
       descriptor: null,
+      sourceId: null,
+      sourceLabel: null,
+      sourceUrl: null,
+      preferredSourceId,
+      preferredSourceUrl,
+      preferredSourceTitle,
+      archivePassword: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -296,6 +456,16 @@ class Downloader extends EventEmitter {
     const id = "job_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
     const now = Date.now();
     const host = hostLabel(hostFromUrl(input));
+    const sourceId = isValidSourceId(entry && entry.sourceId) ? entry.sourceId : PRIMARY_SOURCE.id;
+    const source = sourceMeta(sourceId) || PRIMARY_SOURCE;
+    const sourceUrl =
+      entry && typeof entry.sourceUrl === "string" && entry.sourceUrl.trim()
+        ? entry.sourceUrl.trim()
+        : input;
+    const archivePassword =
+      entry && typeof entry.archivePassword === "string"
+        ? entry.archivePassword
+        : sourceArchivePassword(sourceId);
     const job = {
       id,
       input,
@@ -320,6 +490,13 @@ class Downloader extends EventEmitter {
       failures: [],
       targetHost: null,
       descriptor: null,
+      sourceId,
+      sourceLabel: String((entry && entry.sourceLabel) || "").trim().slice(0, 80) || source.label,
+      sourceUrl,
+      preferredSourceId: null,
+      preferredSourceUrl: null,
+      preferredSourceTitle: null,
+      archivePassword,
       createdAt: now,
       updatedAt: now,
     };
@@ -334,12 +511,24 @@ class Downloader extends EventEmitter {
     const pending = [];
     for (const saved of jobs || []) {
       if (!saved || !saved.id) continue;
-      const interrupted = ["downloading", "resolving", "extracting", "ready"].includes(saved.status);
+      const interrupted = [
+        "downloading",
+        "resolving",
+        "verifying",
+        "extracting",
+        "ready",
+      ].includes(saved.status);
       if (saved.pendingExtraction && saved.extractDir) {
         try {
           fs.rmSync(saved.extractDir, { recursive: true, force: true });
         } catch {}
       }
+      const sourceId = isValidSourceId(saved.sourceId) ? saved.sourceId : null;
+      const preferredSourceId =
+        isValidSourceId(saved.preferredSourceId) &&
+        saved.preferredSourceId !== PRIMARY_SOURCE.id
+          ? saved.preferredSourceId
+          : null;
       const job = {
         ...saved,
         status: interrupted ? "paused" : saved.status,
@@ -354,6 +543,30 @@ class Downloader extends EventEmitter {
         failures: normalizeJobFailures(saved.failures),
         targetHost: cleanFailureHost(saved.targetHost) || null,
         extractionOnly: Boolean(saved.extractionOnly),
+        sourceId,
+        sourceLabel: sourceId
+          ? cleanMetaText(saved.sourceLabel, 80) || sourceMeta(sourceId).label
+          : cleanMetaText(saved.sourceLabel, 80) || null,
+        sourceUrl:
+          typeof saved.sourceUrl === "string" && saved.sourceUrl.trim()
+            ? saved.sourceUrl.trim()
+            : null,
+        preferredSourceId,
+        preferredSourceUrl:
+          preferredSourceId &&
+          typeof saved.preferredSourceUrl === "string" &&
+          saved.preferredSourceUrl.trim()
+            ? saved.preferredSourceUrl.trim()
+            : null,
+        preferredSourceTitle:
+          preferredSourceId &&
+          typeof saved.preferredSourceTitle === "string" &&
+          saved.preferredSourceTitle.trim()
+            ? saved.preferredSourceTitle.trim().slice(0, 300)
+            : null,
+        archivePassword:
+          typeof saved.archivePassword === "string" ? saved.archivePassword : null,
+        _partPath: null,
         _runToken: 0,
       };
       this.jobs.set(job.id, job);
@@ -393,6 +606,14 @@ class Downloader extends EventEmitter {
         tried: job.tried,
         failures: normalizeJobFailures(job.failures),
         targetHost: job.targetHost || null,
+        sourceId: job.sourceId || null,
+        sourceLabel: job.sourceLabel || null,
+        sourceUrl: job.sourceUrl || null,
+        preferredSourceId: job.preferredSourceId || null,
+        preferredSourceUrl: job.preferredSourceUrl || null,
+        preferredSourceTitle: job.preferredSourceTitle || null,
+        archivePassword:
+          typeof job.archivePassword === "string" ? job.archivePassword : null,
         createdAt: job.createdAt,
         updatedAt: job.updatedAt,
       }));
@@ -433,7 +654,7 @@ class Downloader extends EventEmitter {
       this.update(job, { status: "paused", speed: 0 });
       return true;
     }
-    if (!["downloading", "resolving", "extracting"].includes(job.status)) return false;
+    if (!["downloading", "resolving", "verifying", "extracting"].includes(job.status)) return false;
     job._pauseRequested = true;
     job._runToken = (job._runToken || 0) + 1;
     if (job._extractChild) {
@@ -446,6 +667,7 @@ class Downloader extends EventEmitter {
         job._abort();
       } catch {}
     }
+    if (job.status === "verifying") cancelKimochiVerification();
     this.update(job, { status: "paused", speed: 0 });
     return true;
   }
@@ -572,11 +794,17 @@ class Downloader extends EventEmitter {
       return;
     }
 
-    if (job.filePath && fs.existsSync(job.filePath + ".part")) {
+    const retryParts = new Set([
+      job._partPath,
+      job.filePath ? job.filePath + ".part" : null,
+    ]);
+    for (const part of retryParts) {
+      if (!part || !fs.existsSync(part)) continue;
       try {
-        fs.unlinkSync(job.filePath + ".part");
+        fs.unlinkSync(part);
       } catch {}
     }
+    job._partPath = null;
     job.tried = requestedHost ? job.tried : [];
     job.descriptor = null;
     job.received = 0;
@@ -626,8 +854,12 @@ class Downloader extends EventEmitter {
         job._abort();
       } catch {}
     }
+    if (job.status === "verifying") cancelKimochiVerification();
     if (job.extractDir && (job.status === "extracting" || job.pendingExtraction)) {
       fsp.rm(job.extractDir, { recursive: true, force: true }).catch(() => {});
+    }
+    if (job._partPath && job.status !== "completed") {
+      removeFileQuietly(job._partPath).catch(() => {});
     }
     this.queue = this.queue.filter((queued) => queued !== id);
     this.jobs.delete(id);
@@ -635,21 +867,388 @@ class Downloader extends EventEmitter {
     this.pump();
   }
 
-  orderMirrors(mirrors) {
+  sortMirrorsByPriority(mirrors) {
     const settings = this.getSettings() || {};
     const priority = Array.isArray(settings.hostPriority)
       ? settings.hostPriority
       : DIRECT_HOSTS;
     const score = (mirror) => {
-      const label = hostLabel(mirror.host).toLowerCase();
+      const host = cleanFailureHost(hostFromUrl(mirror.url) || mirror.host);
+      const label = (hostLabel(host) || mirror.label || "").toLowerCase();
       const byLabel = priority.findIndex((entry) => entry.toLowerCase() === label);
       if (byLabel !== -1) return byLabel;
       const byHost = priority.findIndex((entry) =>
-        entry.toLowerCase().includes(mirror.host.split(".")[0])
+        entry.toLowerCase().includes(host.split(".")[0])
       );
       return byHost === -1 ? priority.length + 1 : byHost;
     };
-    return [...mirrors].sort((a, b) => score(a) - score(b));
+    return [...(Array.isArray(mirrors) ? mirrors : [])]
+      .filter(Boolean)
+      .sort((a, b) => score(a) - score(b));
+  }
+
+  orderMirrors(mirrors) {
+    return this.sortMirrorsByPriority(mirrors);
+  }
+
+  orderMirrorGroups(candidate) {
+    const sourceId = candidate.sourceId || "";
+    const sourceLabel = candidate.sourceLabel || "";
+    const mirrors = (Array.isArray(candidate.mirrors) ? candidate.mirrors : []).filter(
+      (mirror) => mirror && mirror.url
+    );
+    const decorate = (mirror, group) => ({
+      ...mirror,
+      group: mirror.group || group.name || "",
+      section: mirror.section || group.section || "",
+      sourceId,
+      sourceLabel,
+      requiresVerification: Boolean(mirror.requiresVerification),
+    });
+    const rawGroups = [];
+    const seenUrls = new Set();
+
+    if (Array.isArray(candidate.groups) && candidate.groups.length) {
+      for (const group of candidate.groups) {
+        if (!group || typeof group !== "object") continue;
+        const items = (Array.isArray(group.mirrors) ? group.mirrors : []).filter(
+          (mirror) => {
+            if (!mirror || !mirror.url || seenUrls.has(mirror.url)) return false;
+            seenUrls.add(mirror.url);
+            return true;
+          }
+        );
+        if (items.length) {
+          rawGroups.push({
+            name: cleanMetaText(group.name, 120) || "Mirrors",
+            section: cleanMetaText(group.section, 120),
+            mirrors: items,
+          });
+        }
+      }
+      const leftovers = mirrors.filter((mirror) => !seenUrls.has(mirror.url));
+      if (leftovers.length) {
+        rawGroups.push({ name: "Mirrors", section: "", mirrors: leftovers });
+      }
+    } else if (mirrors.some((mirror) => mirror.group || mirror.section)) {
+      const byKey = new Map();
+      for (const mirror of mirrors) {
+        const name = cleanMetaText(mirror.group, 120) || "Mirrors";
+        const section = cleanMetaText(mirror.section, 120);
+        const key = section + "|" + name;
+        if (!byKey.has(key)) {
+          byKey.set(key, { name, section, mirrors: [] });
+          rawGroups.push(byKey.get(key));
+        }
+        byKey.get(key).mirrors.push(mirror);
+      }
+    } else if (mirrors.length) {
+      rawGroups.push({ name: sourceLabel || "Mirrors", section: "", mirrors });
+    }
+
+    return rawGroups.map((group) => ({
+      name: group.name,
+      section: group.section,
+      mirrors: this.sortMirrorsByPriority(
+        group.mirrors.map((mirror) => decorate(mirror, group))
+      ),
+    }));
+  }
+
+  buildSourceChain(job) {
+    if (cleanFailureHost(job.targetHost)) {
+      return [{ sourceId: PRIMARY_SOURCE.id, mode: "ryuugames" }];
+    }
+    const settings = this.getSettings() || {};
+    const enabled = enabledSourceIds(settings);
+    const preferred =
+      isValidSourceId(job.preferredSourceId) &&
+      job.preferredSourceId !== PRIMARY_SOURCE.id
+        ? job.preferredSourceId
+        : null;
+    const chain = [];
+    if (preferred) {
+      chain.push({
+        sourceId: preferred,
+        mode: "manual",
+        pageUrl: job.preferredSourceUrl || null,
+        title: job.preferredSourceTitle || null,
+      });
+    }
+    chain.push({ sourceId: PRIMARY_SOURCE.id, mode: "ryuugames" });
+    for (const id of enabled) {
+      if (id === preferred) continue;
+      chain.push({ sourceId: id, mode: "auto" });
+    }
+    return chain;
+  }
+
+  async withTransientRetry(task, job, token) {
+    let attempt = 1;
+    while (true) {
+      try {
+        return await task();
+      } catch (error) {
+        if (
+          !this.isRunCurrent(job, token) ||
+          job._pauseRequested ||
+          !isTransientError(error) ||
+          attempt >= TRANSIENT_ATTEMPTS
+        ) {
+          throw error;
+        }
+        await this.retryDelay(TRANSIENT_DELAY_MS * attempt);
+        if (!this.isRunCurrent(job, token) || job._pauseRequested) throw error;
+        attempt += 1;
+      }
+    }
+  }
+
+  async freeDiskBytes(dir) {
+    return readFreeDiskBytes(dir);
+  }
+
+  async ensureDiskSpace(dir, requiredBytes) {
+    const free = await this.freeDiskBytes(dir);
+    if (!hasEnoughDiskSpace(free, requiredBytes)) {
+      throw new Error("Not enough free disk space to finish this download");
+    }
+  }
+
+  async resolveFallbackSource(job, step, queryTitle) {
+    const meta = sourceMeta(step.sourceId);
+    if (!meta || meta.id === PRIMARY_SOURCE.id) {
+      throw new Error("Unknown download source");
+    }
+    if (step.mode === "manual" && step.pageUrl) {
+      const resolved = await this.engine.resolveCandidate(step.sourceId, {
+        sourceId: step.sourceId,
+        pageUrl: step.pageUrl,
+        title: step.title || "",
+      });
+      if (!resolved || !Array.isArray(resolved.mirrors) || !resolved.mirrors.length) {
+        throw new Error(meta.label + " has no downloadable mirrors for this game");
+      }
+      return resolved;
+    }
+    const query = String(
+      queryTitle || job.title || step.title || titleFromInput(job.input) || ""
+    ).trim();
+    if (query.length < 2) {
+      throw new Error("No game title is available to search " + meta.label);
+    }
+    const found = await this.engine.findAutomatic(query, {
+      sourceIds: [step.sourceId],
+      limit: 10,
+    });
+    if (found && found.match) return found.match;
+    const attempts = Array.isArray(found && found.attempts) ? found.attempts : [];
+    const attempt = attempts.length ? attempts[attempts.length - 1] : null;
+    if (attempt && attempt.status === "error") {
+      throw new Error(attempt.message || meta.label + " search failed");
+    }
+    if (attempt && attempt.status === "ambiguous") {
+      throw new Error(meta.label + " has more than one close title match");
+    }
+    if (attempt && attempt.status === "title-mismatch") {
+      throw new Error(meta.label + " matched a page with a different title");
+    }
+    if (attempt && attempt.status === "no-links") {
+      throw new Error(meta.label + " page has no downloadable mirrors");
+    }
+    throw new Error(meta.label + " did not find a matching game");
+  }
+
+  async tryMirrors(job, candidate, token, update, stale, stopPaused) {
+    const sourceId = candidate.sourceId || "";
+    const sourceLabel = candidate.sourceLabel || "";
+    const sourceUrl = candidate.sourceUrl || null;
+    const archivePassword =
+      typeof candidate.archivePassword === "string"
+        ? candidate.archivePassword
+        : sourceArchivePassword(sourceId);
+    const groups = this.orderMirrorGroups(candidate);
+    const requestedHost = cleanFailureHost(job.targetHost);
+    const entries = [];
+    for (const group of groups) {
+      for (const mirror of group.mirrors) {
+        entries.push({ mirror, group });
+      }
+    }
+    const eligible = requestedHost
+      ? entries.filter(
+          ({ mirror }) =>
+            cleanFailureHost(hostFromUrl(mirror.url) || mirror.host) === requestedHost
+        )
+      : entries;
+
+    update({
+      title: candidate.title || job.title || null,
+      sizeText: candidate.sizeText !== undefined ? candidate.sizeText : job.sizeText,
+      sourceId: sourceId || job.sourceId || null,
+      sourceLabel: sourceLabel || job.sourceLabel || null,
+      sourceUrl: sourceUrl || job.sourceUrl || null,
+      archivePassword,
+      mirrors: eligible.map(({ mirror, group }) => ({
+        label: mirror.label || hostLabel(mirror.host) || "Download",
+        host: cleanFailureHost(mirror.host || hostFromUrl(mirror.url)),
+        url: mirror.url,
+        group: group.name,
+        section: group.section,
+        sourceId,
+        sourceLabel,
+        requiresVerification: Boolean(mirror.requiresVerification),
+      })),
+    });
+
+    if (!eligible.length) {
+      const label = hostLabel(requestedHost) || requestedHost;
+      recordFailure(job, {
+        host: requestedHost,
+        label,
+        stage: "resolve",
+        message: "This mirror is no longer listed on the game page",
+        sourceId,
+        sourceLabel,
+      });
+      job.descriptor = null;
+      update({
+        status: "failed",
+        host: null,
+        speed: 0,
+        error: "The selected mirror is no longer available on the game page.",
+      });
+      return { status: "terminal", errors: [] };
+    }
+
+    const errors = [];
+    for (const { mirror, group } of eligible) {
+      if (stale()) return { status: "stale", errors };
+      if (job._pauseRequested) {
+        stopPaused();
+        return { status: "stopped", errors };
+      }
+      const label = hostLabel(mirror.host) || mirror.label || "Mirror";
+      let targetUrl = mirror.url;
+      let targetHost = cleanFailureHost(hostFromUrl(mirror.url) || mirror.host);
+      let stage = mirror.requiresVerification ? "verify" : "resolve";
+      update({ host: label, status: "resolving", error: null });
+      job.tried.push(label);
+      try {
+        if (mirror.requiresVerification) {
+          update({ host: label, status: "verifying", error: null });
+          let verified;
+          try {
+            verified = await this.verifyKimochi({
+              url: targetUrl,
+              parentWindow: this.getParentWindow ? this.getParentWindow() : null,
+            });
+          } catch (error) {
+            stage = "verify";
+            throw error;
+          }
+          if (stale()) return { status: "stale", errors };
+          if (job._pauseRequested) {
+            stopPaused();
+            return { status: "stopped", errors };
+          }
+          if (!verified || typeof verified.url !== "string" || !verified.url) {
+            const error = new Error(
+              "Kimochi verification did not return a supported download link"
+            );
+            error.code = "VERIFY_UNSUPPORTED";
+            stage = "verify";
+            throw error;
+          }
+          targetUrl = verified.url;
+          targetHost = cleanFailureHost(verified.host || hostFromUrl(verified.url));
+          stage = "resolve";
+        }
+
+        const descriptor = await this.withTransientRetry(
+          () => this.resolveHost(targetUrl),
+          job,
+          token
+        );
+        if (stale()) return { status: "stale", errors };
+        if (job._pauseRequested) {
+          stopPaused();
+          return { status: "stopped", errors };
+        }
+        stage = "download";
+        job.descriptor = descriptor;
+        update({
+          status: "downloading",
+          host: hostLabel(targetHost) || label,
+          error: null,
+        });
+        await this.download(job, descriptor, token);
+        if (stale()) return { status: "stale", errors };
+        if (job._pauseRequested) {
+          stopPaused();
+          return { status: "stopped", errors };
+        }
+        job.descriptor = null;
+        clearHostFailures(job, targetHost);
+        const mirrorHost = cleanFailureHost(mirror.host || hostFromUrl(mirror.url));
+        if (mirrorHost && mirrorHost !== targetHost) clearHostFailures(job, mirrorHost);
+        update({
+          status: "completed",
+          progress: 100,
+          speed: 0,
+          error: null,
+          failures: job.failures || [],
+        });
+        return { status: "done", errors };
+      } catch (error) {
+        if (stale()) return { status: "stale", errors };
+        if (job._pauseRequested) {
+          stopPaused();
+          return { status: "stopped", errors };
+        }
+        if (stage === "verify") {
+          const failureHost =
+            cleanFailureHost(hostFromUrl(mirror.url)) || "kimochi.info";
+          const failureLabel = hostLabel(mirror.host) || mirror.label || label;
+          const message = failureMessage(
+            verificationErrorFrom(error, "Kimochi verification failed"),
+            "Kimochi verification failed"
+          );
+          recordFailure(job, {
+            host: failureHost,
+            label: failureLabel,
+            stage: "verify",
+            message,
+            sourceId,
+            sourceLabel,
+            group: group.name,
+            section: group.section,
+          });
+          errors.push(failureLabel + ": " + message);
+          update({ error: message, failures: job.failures || [] });
+          if (error && VERIFY_STOP_CODES.has(error.code)) {
+            job.descriptor = null;
+            return { status: "source-stopped", errors };
+          }
+          continue;
+        }
+        const message = failureMessage(error.message, "Mirror failed");
+        recordFailure(job, {
+          host: targetHost,
+          label,
+          stage,
+          message,
+          sourceId,
+          sourceLabel,
+          group: group.name,
+          section: group.section,
+        });
+        errors.push(label + ": " + message);
+        job.descriptor = null;
+        update({ error: message, failures: job.failures || [] });
+      }
+    }
+    return { status: "exhausted", errors };
   }
 
   pump() {
@@ -754,152 +1353,186 @@ class Downloader extends EventEmitter {
       return;
     }
 
-    let game;
-    try {
-      game = await this.resolveGame(job.input);
-    } catch (error) {
-      if (stale()) return;
-      if (job._pauseRequested) {
-        stopPaused();
-        return;
-      }
-      if (Array.isArray(error.failures)) {
-        for (const failure of error.failures) {
-          recordFailure(job, {
-            host: failure.host || "",
-            label: failure.label,
-            stage: "page",
-            message: failure.message || error.message,
-          });
-        }
-      }
-      recordFailure(job, {
-        host: "",
-        label: "Ryuugames",
-        stage: "page",
-        message: error.message || "Could not read the game page",
-      });
-      throw error;
-    }
-    if (stale()) return;
-    if (job._pauseRequested) {
-      stopPaused();
-      return;
-    }
-
-    if (Array.isArray(game.failures)) {
-      for (const failure of game.failures) {
-        recordFailure(job, {
-          host: failure.host || "",
-          label: failure.label,
-          stage: "page",
-          message: failure.message || "Could not resolve this mirror link",
-        });
-      }
-    }
-
-    const ordered = this.orderMirrors(game.mirrors);
-    const requestedHost = cleanFailureHost(job.targetHost);
-    const eligible = requestedHost
-      ? ordered.filter(
-          (mirror) => cleanFailureHost(hostFromUrl(mirror.url) || mirror.host) === requestedHost
-        )
-      : ordered;
-
-    update({
-      title: game.title,
-      sizeText: game.size,
-      mirrors: eligible.map((mirror) => ({
-        label: mirror.label,
-        host: mirror.host,
-        url: mirror.url,
-      })),
-    });
-
-    if (!eligible.length) {
-      const label = hostLabel(requestedHost) || requestedHost;
-      recordFailure(job, {
-        host: requestedHost,
-        label,
-        stage: "resolve",
-        message: "This mirror is no longer listed on the game page",
-      });
+    const chain = this.buildSourceChain(job);
+    const allErrors = [];
+    let queryTitle =
+      job.title || job.preferredSourceTitle || titleFromInput(job.input) || "";
+    const finalizeFailure = () => {
       job.descriptor = null;
       update({
         status: "failed",
         host: null,
         speed: 0,
-        error: "The selected mirror is no longer available on the game page.",
+        error:
+          allErrors.length > 0
+            ? "Every mirror failed. " + allErrors.join(" | ")
+            : "No usable mirrors were found.",
       });
-      return;
-    }
+    };
 
-    const errors = [];
-    for (const mirror of eligible) {
+    for (let index = 0; index < chain.length; index += 1) {
       if (stale()) return;
       if (job._pauseRequested) {
         stopPaused();
         return;
       }
-      const label = hostLabel(mirror.host);
-      const mirrorHost = cleanFailureHost(hostFromUrl(mirror.url) || mirror.host);
-      let stage = "resolve";
-      update({ host: label, status: "resolving", error: null });
-      job.tried.push(label);
+      const step = chain[index];
+
+      if (step.sourceId === PRIMARY_SOURCE.id) {
+        let game;
+        try {
+          game = await this.resolveGame(job.input);
+        } catch (error) {
+          if (stale()) return;
+          if (job._pauseRequested) {
+            stopPaused();
+            return;
+          }
+          if (Array.isArray(error.failures)) {
+            for (const failure of error.failures) {
+              recordFailure(job, {
+                host: failure.host || "",
+                label: failure.label,
+                stage: "page",
+                message: failure.message || error.message,
+                sourceId: PRIMARY_SOURCE.id,
+                sourceLabel: PRIMARY_SOURCE.label,
+                group: failure.group || "",
+                section: failure.section || "",
+              });
+            }
+          }
+          recordFailure(job, {
+            host: "",
+            label: PRIMARY_SOURCE.label,
+            stage: "page",
+            message: error.message || "Could not read the game page",
+            sourceId: PRIMARY_SOURCE.id,
+            sourceLabel: PRIMARY_SOURCE.label,
+          });
+          if (index === chain.length - 1 && allErrors.length === 0) throw error;
+          const message = failureMessage(error.message, "Could not read the game page");
+          allErrors.push(PRIMARY_SOURCE.label + ": " + message);
+          if (error.title) queryTitle = error.title;
+          continue;
+        }
+        if (stale()) return;
+        if (job._pauseRequested) {
+          stopPaused();
+          return;
+        }
+
+        if (Array.isArray(game.failures)) {
+          for (const failure of game.failures) {
+            recordFailure(job, {
+              host: failure.host || "",
+              label: failure.label,
+              stage: "page",
+              message: failure.message || "Could not resolve this mirror link",
+              sourceId: PRIMARY_SOURCE.id,
+              sourceLabel: PRIMARY_SOURCE.label,
+              group: failure.group || "",
+              section: failure.section || "",
+            });
+          }
+        }
+        if (game.title) queryTitle = game.title;
+
+        const result = await this.tryMirrors(
+          job,
+          {
+            sourceId: PRIMARY_SOURCE.id,
+            sourceLabel: PRIMARY_SOURCE.label,
+            sourceUrl: game.pageUrl || job.input,
+            archivePassword: PRIMARY_SOURCE.archivePassword,
+            title: game.title,
+            sizeText: game.size,
+            groups: game.groups,
+            mirrors: game.mirrors,
+          },
+          token,
+          update,
+          stale,
+          stopPaused
+        );
+        if (["done", "terminal", "stale", "stopped"].includes(result.status)) return;
+        if (result.errors && result.errors.length) allErrors.push(...result.errors);
+        if (index === chain.length - 1) {
+          finalizeFailure();
+          return;
+        }
+        continue;
+      }
+
+      const meta = sourceMeta(step.sourceId) || {
+        id: step.sourceId,
+        label: step.sourceId,
+      };
+      update({ status: "resolving", error: null, speed: 0 });
+      let resolved;
       try {
-        const descriptor = await this.resolveHost(mirror.url);
-        if (stale()) return;
-        if (job._pauseRequested) {
-          stopPaused();
-          return;
-        }
-        stage = "download";
-        job.descriptor = descriptor;
-        update({ status: "downloading", host: label });
-        await this.download(job, descriptor, token);
-        if (stale()) return;
-        if (job._pauseRequested) {
-          stopPaused();
-          return;
-        }
-        job.descriptor = null;
-        clearHostFailures(job, mirrorHost);
-        update({
-          status: "completed",
-          progress: 100,
-          speed: 0,
-          error: null,
-          failures: job.failures || [],
-        });
-        return;
+        resolved = await this.resolveFallbackSource(job, step, queryTitle);
       } catch (error) {
         if (stale()) return;
         if (job._pauseRequested) {
           stopPaused();
           return;
         }
-        const message = failureMessage(error.message, "Mirror failed");
+        const message = failureMessage(
+          error.message,
+          meta.label + " fallback failed"
+        );
         recordFailure(job, {
-          host: mirrorHost,
-          label,
-          stage,
+          host: "",
+          label: meta.label,
+          stage: "page",
           message,
+          sourceId: meta.id,
+          sourceLabel: meta.label,
         });
-        errors.push(label + ": " + message);
-        update({ error: message, failures: job.failures || [] });
+        allErrors.push(meta.label + ": " + message);
+        if (index === chain.length - 1) {
+          finalizeFailure();
+          return;
+        }
+        continue;
+      }
+      if (stale()) return;
+      if (job._pauseRequested) {
+        stopPaused();
+        return;
+      }
+      if (resolved.title) queryTitle = resolved.title;
+
+      const result = await this.tryMirrors(
+        job,
+        {
+          sourceId: meta.id,
+          sourceLabel: meta.label,
+          sourceUrl: resolved.pageUrl || resolved.sourceUrl || null,
+          archivePassword:
+            typeof resolved.archivePassword === "string"
+              ? resolved.archivePassword
+              : sourceArchivePassword(meta.id),
+          title: resolved.title,
+          sizeText: resolved.size,
+          groups: resolved.groups,
+          mirrors: resolved.mirrors,
+        },
+        token,
+        update,
+        stale,
+        stopPaused
+      );
+      if (["done", "terminal", "stale", "stopped"].includes(result.status)) return;
+      if (result.errors && result.errors.length) allErrors.push(...result.errors);
+      if (index === chain.length - 1) {
+        finalizeFailure();
+        return;
       }
     }
 
-    job.descriptor = null;
-    update({
-      status: "failed",
-      host: null,
-      speed: 0,
-      error:
-        errors.length > 0
-          ? "Every mirror failed. " + errors.join(" | ")
-          : "No usable mirrors were found.",
-    });
+    finalizeFailure();
   }
 
   async processDirect(job, token) {
@@ -1003,17 +1636,30 @@ class Downloader extends EventEmitter {
     if (!this.isRunCurrent(job, token)) return;
     const dir = await this.ensureDir();
     if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
+    const knownSize = Number(descriptor.size);
+    await this.ensureDiskSpace(dir, Number.isFinite(knownSize) && knownSize > 0 ? knownSize : 0);
+    if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
     const baseName = sanitizeName(descriptor.filename || job.title || "download");
     const partPath = path.join(dir, baseName + ".part");
     job.filePath = path.join(dir, baseName);
+    job._partPath = partPath;
 
-    if (descriptor.type === "mega") {
-      await this.downloadMega(job, descriptor, dir, partPath, token);
-    } else {
-      await this.downloadHttp(job, descriptor, dir, partPath, token);
+    try {
+      if (descriptor.type === "mega") {
+        await this.downloadMega(job, descriptor, dir, partPath, token);
+      } else {
+        await this.downloadHttp(job, descriptor, dir, partPath, token);
+      }
+    } catch (error) {
+      if (this.isRunCurrent(job, token) && !job._pauseRequested && !job._removed) {
+        await removeFileQuietly(partPath);
+        job._partPath = null;
+      }
+      throw error;
     }
 
     if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
+    job._partPath = null;
     const settings = this.getSettings() || {};
     if (settings.autoExtract !== false) {
       await this.extractIfArchive(job, dir, token);
@@ -1024,9 +1670,10 @@ class Downloader extends EventEmitter {
     const archivePath = job.archivePath || job.filePath;
     if (!archivePath || !isArchivePath(archivePath)) return;
 
+    let archiveStat = null;
     try {
-      const stat = await fsp.stat(archivePath);
-      if (!stat.isFile()) return;
+      archiveStat = await fsp.stat(archivePath);
+      if (!archiveStat.isFile()) return;
     } catch {
       return;
     }
@@ -1055,9 +1702,16 @@ class Downloader extends EventEmitter {
     });
 
     try {
-      await extractArchive({
+      const free = await this.freeDiskBytes(dir);
+      if (!hasEnoughDiskSpace(free, Math.round((archiveStat ? archiveStat.size : 0) * 2))) {
+        throw new Error("Not enough free disk space to extract this archive");
+      }
+      const password =
+        typeof job.archivePassword === "string" ? job.archivePassword : undefined;
+      await this.extractArchive({
         archivePath,
         targetDir,
+        password,
         onProgress: (percent) => {
           if (!this.isRunCurrent(job, token) || job._pauseRequested) return;
           const value = Math.min(100, Math.max(0, Number(percent) || 0));
@@ -1164,6 +1818,14 @@ class Downloader extends EventEmitter {
   }
 
   async downloadHttp(job, descriptor, dir, partPath, token) {
+    await this.withTransientRetry(
+      () => this.downloadHttpOnce(job, descriptor, dir, partPath, token),
+      job,
+      token
+    );
+  }
+
+  async downloadHttpOnce(job, descriptor, dir, partPath, token) {
     const update = (patch) => this.updateRun(job, token, patch);
     const stale = () => !this.isRunCurrent(job, token);
     let startOffset = 0;
@@ -1246,6 +1908,11 @@ class Downloader extends EventEmitter {
 
     const lengthHeader = Number(response.headers["content-length"] || 0);
     const total = lengthHeader > 0 ? lengthHeader + startOffset : null;
+    await this.ensureDiskSpace(dir, total ? Math.max(0, total - startOffset) : 0);
+    if (stale() || job._pauseRequested) {
+      response.resume();
+      throw new Error("Paused");
+    }
     const dispositionName = nameFromContentDisposition(response.headers["content-disposition"]);
     const urlName = nameFromUrl(descriptor.url);
     let finalName = dispositionName || descriptor.filename || urlName;
@@ -1290,7 +1957,9 @@ class Downloader extends EventEmitter {
       });
       response.on("aborted", () => {
         writer.destroy();
-        reject(new Error("Download aborted"));
+        const error = new Error("Download aborted");
+        error.code = "ECONNRESET";
+        reject(error);
       });
       response.on("error", (error) => {
         writer.destroy();
@@ -1311,6 +1980,14 @@ class Downloader extends EventEmitter {
   }
 
   async downloadMega(job, descriptor, dir, partPath, token) {
+    await this.withTransientRetry(
+      () => this.downloadMegaOnce(job, descriptor, dir, partPath, token),
+      job,
+      token
+    );
+  }
+
+  async downloadMegaOnce(job, descriptor, dir, partPath, token) {
     const update = (patch) => this.updateRun(job, token, patch);
     const stale = () => !this.isRunCurrent(job, token);
     const proxyUrl = this.downloadProxyUrl();
@@ -1338,6 +2015,8 @@ class Downloader extends EventEmitter {
     }
 
     const total = typeof file.size === "number" ? file.size : null;
+    await this.ensureDiskSpace(dir, total ? Math.max(0, total - startOffset) : 0);
+    if (stale() || job._pauseRequested) throw new Error("Paused");
     const finalName = sanitizeName(file.name || job.title || "download.rar");
     job.filename = finalName;
     job.filePath = path.join(dir, finalName);
@@ -1418,6 +2097,7 @@ class Downloader extends EventEmitter {
     job.filePath = target;
     job.archivePath = target;
     job.filename = path.basename(target);
+    job._partPath = null;
     this.updateRun(job, token, {
       filePath: job.filePath,
       archivePath: target,
