@@ -13,7 +13,7 @@
   "scripts": {
     "start": "electron .",
     "resolve": "node test/resolve-test.js",
-    "test": "node test/blacklist-test.js && node test/preferences-test.js && node test/queue-test.js && node test/duplicate-test.js && node test/links-test.js && node test/library-test.js && node test/update-check-test.js && node test/diagnostics-test.js && node test/game-details-test.js && node test/theme-test.js && node test/network-test.js && node test/extract-test.js && node test/updater-test.js && node test/guide-test.js",
+    "test": "node test/blacklist-test.js && node test/preferences-test.js && node test/queue-test.js && node test/duplicate-test.js && node test/links-test.js && node test/library-test.js && node test/update-check-test.js && node test/diagnostics-test.js && node test/game-details-test.js && node test/theme-test.js && node test/network-test.js && node test/extract-test.js && node test/updater-test.js && node test/guide-test.js && node test/data-migration-test.js && node test/sources-test.js && node test/source-finder-test.js && node test/source-ui-test.js && node test/fallback-test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win nsis portable"
   },
