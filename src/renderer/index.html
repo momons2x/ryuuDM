@@ -151,12 +151,17 @@
               <div class="add-row">
                 <p class="helper">
                   Paste one link per line. Ryuugames game pages and direct mirror links both
-                  work. Each new link becomes its own download. Links already in the queue are
-                  skipped.
+                  work. If a game page has no working mirror, use Find another source. Links
+                  already in the queue are skipped.
                 </p>
-                <button type="submit" class="btn btn-primary" id="add-button">
-                  Add to queue
-                </button>
+                <div class="add-actions">
+                  <button type="button" class="btn btn-secondary" id="source-finder-open">
+                    Find another source
+                  </button>
+                  <button type="submit" class="btn btn-primary" id="add-button">
+                    Add to queue
+                  </button>
+                </div>
               </div>
               <p class="form-error" id="add-error" role="alert" hidden></p>
               <p class="form-status" id="add-status" role="status" aria-live="polite" hidden></p>
@@ -716,6 +721,19 @@
           <p class="form-error" id="download-settings-error" role="alert" hidden></p>
         </div>
 
+        <div class="settings-group" id="fallback-settings">
+          <h3 class="group-title">Other sources</h3>
+          <p class="helper">
+            Ryuugames is always tried first. If its mirrors fail, RyuuDM searches the sites
+            below in order. Turn a site off to skip it.
+          </p>
+          <p class="helper">
+            Fallback runs only for Ryuugames game pages, never for direct links.
+          </p>
+          <ol class="source-list" id="fallback-sources" aria-label="Other source order"></ol>
+          <p class="form-error" id="fallback-settings-error" role="alert" hidden></p>
+        </div>
+
         <div class="settings-group">
           <h3 class="group-title">Network</h3>
           <p class="helper">
@@ -845,6 +863,63 @@
           <ol class="priority-list" id="priority-list" aria-label="Host priority order"></ol>
         </div>
       </form>
+    </dialog>
+
+    <dialog
+      class="source-finder-dialog"
+      id="source-finder-dialog"
+      aria-labelledby="source-finder-title"
+    >
+      <div class="source-finder-body">
+        <div class="settings-head">
+          <div>
+            <span class="overline">Other download sources</span>
+            <h2 class="section-title" id="source-finder-title">Find another source</h2>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost"
+            id="source-finder-close"
+            aria-label="Close source finder"
+          >
+            Close
+          </button>
+        </div>
+
+        <p class="helper" id="source-finder-game"></p>
+
+        <form class="source-finder-form" id="source-finder-form">
+          <label class="field-label" for="source-finder-query">Game title</label>
+          <div class="source-finder-search-row">
+            <input
+              id="source-finder-query"
+              type="search"
+              maxlength="120"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="submit" class="btn btn-primary" id="source-finder-search">
+              Search
+            </button>
+          </div>
+        </form>
+
+        <p class="helper">
+          Pick a matching page. RyuuDM tries that source first, then the Ryuugames page and
+          your other enabled sources.
+        </p>
+
+        <p
+          class="form-status"
+          id="source-finder-status"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></p>
+        <p class="form-error" id="source-finder-error" role="alert" hidden></p>
+
+        <div class="source-finder-results" id="source-finder-results"></div>
+      </div>
     </dialog>
 
     <dialog class="welcome-dialog" id="welcome-dialog" aria-labelledby="welcome-title">
@@ -1069,13 +1144,25 @@
                   Host priority order. A dead host is skipped.
                 </li>
                 <li>
+                  If a Ryuugames page has no working mirror, RyuuDM tries the Other sources
+                  listed in Settings. Use Find another source to pick a matching page yourself.
+                </li>
+                <li>
+                  Kimochi pages open a verification window. Complete it there and wait for the
+                  download link. Closing the window cancels that Kimochi attempt.
+                </li>
+                <li>
                   At the same time in Settings sets how many downloads run together. Pause
                   all stops them. Resume all continues from saved progress.
                 </li>
                 <li>
                   When a download fails, open the row to see Failed attempts. Retry this
-                  host tries only that mirror. Retry all starts again from your host
-                  priority.
+                  host tries only that Ryuugames mirror. Retry all runs the full source chain
+                  again.
+                </li>
+                <li>
+                  Failed jobs also have Find source, which lets you choose a matching page from
+                  another source. The chosen page is tried before Ryuugames.
                 </li>
                 <li>
                   Extraction runs as a queue job after an archive finishes. If it fails or
@@ -1306,6 +1393,9 @@
         </div>
         <div class="job-actions">
           <button type="button" class="btn btn-small" data-action="pause"></button>
+          <button type="button" class="btn btn-small" data-action="find-source">
+            Find source
+          </button>
           <button type="button" class="btn btn-small" data-action="retry">Retry</button>
           <button type="button" class="btn btn-small" data-action="folder">
             Open folder

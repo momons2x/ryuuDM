@@ -2277,6 +2277,12 @@ input[type="text"]:focus {
   flex-wrap: wrap;
 }
 
+.add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .queue-head {
   display: flex;
   align-items: baseline;
@@ -2415,6 +2421,12 @@ input[type="text"]:focus {
   border-color: var(--accent-soft);
   background: #f3eafc;
   color: #5d3a8e;
+}
+
+.job-status[data-state="verifying"] {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-strong);
 }
 
 .job-status[data-state="completed"] {
@@ -2772,6 +2784,7 @@ input[type="text"]:focus {
 /* Settings */
 
 .settings-dialog,
+.source-finder-dialog,
 .welcome-dialog,
 .guide-dialog {
   width: min(560px, calc(100vw - 48px));
@@ -2784,9 +2797,133 @@ input[type="text"]:focus {
 }
 
 .settings-dialog::backdrop,
+.source-finder-dialog::backdrop,
 .welcome-dialog::backdrop,
 .guide-dialog::backdrop {
   background: rgba(33, 20, 48, 0.42);
+}
+
+.source-finder-dialog {
+  width: min(640px, calc(100vw - 48px));
+}
+
+.source-finder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 48px);
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.source-finder-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.source-finder-search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.source-finder-search-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.source-finder-search-row input:focus {
+  border-color: var(--accent);
+}
+
+.source-finder-results {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.source-finder-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.source-finder-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.source-finder-group-title {
+  color: var(--text-strong);
+  font-family: var(--font-title);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.source-finder-group-count {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.source-finder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source-finder-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+}
+
+.source-finder-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.source-finder-item-title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.source-finder-item-url {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.source-finder-item .btn {
+  flex-shrink: 0;
+}
+
+.source-finder-empty {
+  padding: 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
 }
 
 .guide-dialog {
@@ -3151,6 +3288,68 @@ input[type="text"]:focus {
   gap: 4px;
 }
 
+.source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+}
+
+.source-row.is-off .source-name {
+  color: var(--muted);
+}
+
+.source-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.source-check input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.source-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.source-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.source-domain {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.source-order-actions {
+  display: flex;
+  gap: 4px;
+}
+
 .app-footer {
   display: flex;
   align-items: center;
@@ -3174,6 +3373,7 @@ input[type="text"]:focus {
 }
 
 :root[data-theme="dark"] .settings-dialog::backdrop,
+:root[data-theme="dark"] .source-finder-dialog::backdrop,
 :root[data-theme="dark"] .welcome-dialog::backdrop,
 :root[data-theme="dark"] .guide-dialog::backdrop {
   background: rgba(0, 0, 0, 0.64);
@@ -3519,6 +3719,7 @@ input[type="text"]:focus {
   }
 
   .settings-dialog,
+  .source-finder-dialog,
   .welcome-dialog,
   .guide-dialog {
     width: calc(100vw - 24px);
@@ -3528,6 +3729,41 @@ input[type="text"]:focus {
   .settings-body {
     max-height: calc(100vh - 26px);
     padding: 16px;
+  }
+
+  .source-finder-body {
+    max-height: calc(100vh - 26px);
+    padding: 16px;
+  }
+
+  .source-finder-search-row input,
+  .source-finder-search-row .btn,
+  .source-finder-item .btn {
+    min-height: 44px;
+  }
+
+  .source-finder-item {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .source-check {
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .source-check input {
+    width: 20px;
+    height: 20px;
+    margin-top: 0;
+  }
+
+  .source-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .source-order-actions .btn {
+    min-height: 44px;
   }
 
   .guide-body {

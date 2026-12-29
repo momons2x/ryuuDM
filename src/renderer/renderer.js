@@ -13,6 +13,17 @@ const state = {
     filter: "all",
     query: "",
   },
+  sourceFinder: {
+    input: "",
+    title: "",
+    query: "",
+    results: [],
+    loading: false,
+    resolvingKey: "",
+    searched: false,
+    searchFailed: false,
+    ticket: 0,
+  },
   home: {
     loaded: false,
     loading: false,
@@ -98,6 +109,16 @@ const els = {
   addButton: document.getElementById("add-button"),
   addError: document.getElementById("add-error"),
   addStatus: document.getElementById("add-status"),
+  sourceFinderOpen: document.getElementById("source-finder-open"),
+  sourceFinderDialog: document.getElementById("source-finder-dialog"),
+  sourceFinderClose: document.getElementById("source-finder-close"),
+  sourceFinderForm: document.getElementById("source-finder-form"),
+  sourceFinderGame: document.getElementById("source-finder-game"),
+  sourceFinderQuery: document.getElementById("source-finder-query"),
+  sourceFinderSearch: document.getElementById("source-finder-search"),
+  sourceFinderStatus: document.getElementById("source-finder-status"),
+  sourceFinderError: document.getElementById("source-finder-error"),
+  sourceFinderResults: document.getElementById("source-finder-results"),
   jobList: document.getElementById("job-list"),
   queueEmpty: document.getElementById("queue-empty"),
   queueNoMatch: document.getElementById("queue-no-match"),
@@ -145,6 +166,8 @@ const els = {
   welcomeStart: document.getElementById("welcome-start"),
   downloadDir: document.getElementById("download-dir"),
   chooseDir: document.getElementById("choose-dir"),
+  fallbackSources: document.getElementById("fallback-sources"),
+  fallbackSettingsError: document.getElementById("fallback-settings-error"),
   priorityList: document.getElementById("priority-list"),
   openDownloads: document.getElementById("open-downloads"),
   headerSearch: document.getElementById("header-search"),
@@ -292,6 +315,7 @@ const GAME_CACHE_LIMIT = 30;
 const STATUS_LABELS = {
   pending: "Waiting",
   resolving: "Resolving mirrors",
+  verifying: "Verifying",
   downloading: "Downloading",
   extracting: "Extracting",
   paused: "Paused",
@@ -303,7 +327,19 @@ const STATUS_LABELS = {
 const FAILURE_STAGE_LABELS = {
   page: "Game page",
   resolve: "Mirror link",
+  verify: "Source verification",
   download: "Download",
+};
+
+const SOURCE_OPTIONS = [
+  { id: "wwx", label: "WWX Games", domain: "wwxgames.com" },
+  { id: "otomi", label: "Otomi Games", domain: "otomi-games.com" },
+  { id: "kimochi", label: "Kimochi", domain: "kimochi.info" },
+];
+
+const SOURCE_LABELS = {
+  ryuugames: "Ryuugames",
+  ...Object.fromEntries(SOURCE_OPTIONS.map((source) => [source.id, source.label])),
 };
 
 const HOST_ORDER_FALLBACK = [
@@ -390,6 +426,41 @@ function shortenLink(link) {
   }
 }
 
+function sourceResultUrl(link) {
+  try {
+    const url = new URL(link);
+    const host = url.hostname.replace(/^www\./i, "");
+    return (host + url.pathname).replace(/\/$/, "");
+  } catch {
+    return link;
+  }
+}
+
+function sourceLabelFor(sourceId, fallback) {
+  return SOURCE_LABELS[sourceId] || fallback || "";
+}
+
+function titleQueryFromUrl(value) {
+  try {
+    const url = new URL(value);
+    const slug = decodeURIComponent(url.pathname.replace(/^\/+|\/+$/g, "").split("/").pop() || "");
+    return slug.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  } catch {
+    return "";
+  }
+}
+
+function isRyuugamesPageUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase();
+    return host === "ryuugames.com" || host.endsWith(".ryuugames.com");
+  } catch {
+    return false;
+  }
+}
+
 const DIRECT_LINK_HOSTS = [
   "mega.nz",
   "mediafire.com",
@@ -439,6 +510,7 @@ function rowParts(el) {
     failuresWrap: el.querySelector(".job-failures-wrap"),
     failures: el.querySelector(".job-failures"),
     pause: el.querySelector('[data-action="pause"]'),
+    findSource: el.querySelector('[data-action="find-source"]'),
     retry: el.querySelector('[data-action="retry"]'),
     folder: el.querySelector('[data-action="folder"]'),
     remove: el.querySelector('[data-action="remove"]'),
@@ -463,6 +535,9 @@ function renderJobFailures(parts, job) {
       failure.label || "",
       failure.stage || "",
       failure.message || "",
+      failure.sourceId || "",
+      failure.sourceLabel || "",
+      failure.group || "",
     ])
   );
   if (parts.failuresWrap.dataset.signature === signature) return;
@@ -479,12 +554,20 @@ function renderJobFailures(parts, job) {
 
     const name = document.createElement("span");
     name.className = "job-failure-name";
-    name.textContent = failure.label || failure.host || "Mirror";
+    const rawName = failure.label || failure.host || "Mirror";
+    const sourceLabel =
+      failure.sourceId && failure.sourceId !== "ryuugames"
+        ? failure.sourceLabel || sourceLabelFor(failure.sourceId)
+        : "";
+    name.textContent =
+      sourceLabel && !rawName.toLowerCase().includes(sourceLabel.toLowerCase())
+        ? rawName + " (" + sourceLabel + ")"
+        : rawName;
 
     const stage = document.createElement("span");
     stage.className = "job-failure-stage";
-    stage.textContent =
-      FAILURE_STAGE_LABELS[failure.stage] || failure.stage || "Attempt";
+    const stageLabel = FAILURE_STAGE_LABELS[failure.stage] || failure.stage || "Attempt";
+    stage.textContent = failure.group ? stageLabel + " \u00b7 " + failure.group : stageLabel;
 
     head.append(name, stage);
 
@@ -494,7 +577,8 @@ function renderJobFailures(parts, job) {
 
     item.append(head, message);
 
-    if (failure.host) {
+    const ryuugamesFailure = !failure.sourceId || failure.sourceId === "ryuugames";
+    if (failure.host && ryuugamesFailure) {
       const retry = document.createElement("button");
       retry.type = "button";
       retry.className = "btn btn-small";
@@ -524,6 +608,21 @@ function updateRow(el, job) {
     job.host &&
     ["downloading", "extracting", "paused", "completed"].includes(job.status);
   if (hostRelevant) meta.push(job.host);
+  const currentSourceLabel = job.sourceLabel || sourceLabelFor(job.sourceId);
+  const sourceIsOther =
+    job.sourceId &&
+    job.sourceId !== "ryuugames" &&
+    currentSourceLabel &&
+    currentSourceLabel !== "Ryuugames";
+  if (
+    sourceIsOther &&
+    ["downloading", "extracting", "paused", "completed", "verifying"].includes(job.status)
+  ) {
+    meta.push("via " + currentSourceLabel);
+  } else if (!job.sourceId && job.preferredSourceId) {
+    const preferredLabel = sourceLabelFor(job.preferredSourceId);
+    if (preferredLabel) meta.push(preferredLabel + " first");
+  }
   if (job.total) meta.push(formatBytes(job.total));
   else if (job.sizeText) meta.push(job.sizeText);
   if (job.mirrors && job.mirrors.length) {
@@ -564,8 +663,9 @@ function updateRow(el, job) {
     parts.track.setAttribute("aria-valuetext", label);
   }
 
+  const verifying = job.status === "verifying";
   const indeterminate =
-    (downloading && !total) || (extracting && extractPercent === null);
+    (downloading && !total) || (extracting && extractPercent === null) || verifying;
   if (indeterminate) {
     parts.fill.classList.add("indeterminate");
     parts.fill.style.width = "";
@@ -588,6 +688,8 @@ function updateRow(el, job) {
     parts.progressText.textContent = partsText.join(" · ");
   } else if (job.status === "resolving") {
     parts.progressText.textContent = "Reading the page and mirror links";
+  } else if (verifying) {
+    parts.progressText.textContent = "Finish verification in the window that opened";
   } else if (extracting) {
     const base = job.filename ? "Extracting " + job.filename : "Extracting archive";
     parts.progressText.textContent =
@@ -621,12 +723,22 @@ function updateRow(el, job) {
   const busy =
     job.status === "downloading" ||
     job.status === "resolving" ||
+    job.status === "verifying" ||
     job.status === "extracting";
   const paused = job.status === "paused";
   parts.pause.hidden = !(busy || paused);
-  parts.pause.textContent = paused ? "Resume" : extracting ? "Stop" : "Pause";
+  parts.pause.textContent = paused
+    ? "Resume"
+    : verifying
+      ? "Cancel"
+      : extracting
+        ? "Stop"
+        : "Pause";
   parts.pause.disabled = false;
 
+  parts.findSource.hidden = !(
+    ["failed", "unsupported"].includes(job.status) && isRyuugamesPageUrl(job.input)
+  );
   parts.retry.hidden = !["failed", "unsupported", "completed"].includes(job.status);
   const failedWithReason =
     ["failed", "unsupported"].includes(job.status) &&
@@ -644,7 +756,7 @@ function updateRow(el, job) {
 const QUEUE_FILTERS = {
   all: () => true,
   active: (job) =>
-    ["pending", "resolving", "downloading", "extracting"].includes(job.status),
+    ["pending", "resolving", "verifying", "downloading", "extracting"].includes(job.status),
   paused: (job) => job.status === "paused",
   done: (job) => job.status === "completed",
   failed: (job) => job.status === "failed" || job.status === "unsupported",
@@ -655,7 +767,15 @@ function queueJobMatches(job) {
   if (!filter(job)) return false;
   const query = state.queue.query.trim().toLowerCase();
   if (!query) return true;
-  const text = [job.title, job.filename, job.host, job.input]
+  const text = [
+    job.title,
+    job.filename,
+    job.host,
+    job.input,
+    job.sourceLabel,
+    sourceLabelFor(job.sourceId),
+    sourceLabelFor(job.preferredSourceId),
+  ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
@@ -668,7 +788,7 @@ function syncQueueControls(jobs) {
     button.setAttribute("aria-pressed", active ? "true" : "false");
   }
   els.queuePauseAll.disabled = !jobs.some((job) =>
-    ["pending", "resolving", "downloading", "extracting"].includes(job.status)
+    ["pending", "resolving", "verifying", "downloading", "extracting"].includes(job.status)
   );
   els.queueResumeAll.disabled = !jobs.some((job) => job.status === "paused");
   els.queueClearFinished.disabled = !jobs.some((job) =>
@@ -713,6 +833,7 @@ function renderJobs() {
   const counts = {
     downloading: 0,
     resolving: 0,
+    verifying: 0,
     extracting: 0,
     pending: 0,
     paused: 0,
@@ -725,15 +846,17 @@ function renderJobs() {
   const summary = [];
   if (counts.downloading) summary.push(counts.downloading + " downloading");
   if (counts.resolving) summary.push(counts.resolving + " resolving");
+  if (counts.verifying) summary.push(counts.verifying + " verifying");
   if (counts.extracting) summary.push(counts.extracting + " extracting");
   if (counts.pending) summary.push(counts.pending + " waiting");
   if (counts.paused) summary.push(counts.paused + " paused");
   if (counts.completed) summary.push(counts.completed + " done");
   if (counts.failed) summary.push(counts.failed + " failed");
-  els.queueSummary.textContent = summary.join(" · ");
+  els.queueSummary.textContent = summary.join(" \u00b7 ");
   syncQueueControls(jobs);
 
-  const active = counts.downloading + counts.resolving + counts.extracting;
+  const active =
+    counts.downloading + counts.resolving + counts.verifying + counts.extracting;
   els.footerStatus.textContent = active > 0 ? "Working on " + active + " download" + (active === 1 ? "" : "s") : "Ready";
 }
 
@@ -1857,6 +1980,10 @@ function collectionMetaText(entry) {
   const parts = [];
   const host = entry.host || entry.sourceHost;
   if (host) parts.push(host);
+  const sourceLabel = entry.sourceLabel || sourceLabelFor(entry.sourceId);
+  if (entry.sourceId && entry.sourceId !== "ryuugames" && sourceLabel) {
+    parts.push("via " + sourceLabel);
+  }
   const size = entry.sizeText || entry.sourceSize;
   if (size) parts.push(size);
   const downloaded = formatTimestamp(entry.downloadedAt);
@@ -3249,6 +3376,424 @@ async function addLinks(text) {
   }
 }
 
+function clearSourceFinderError() {
+  els.sourceFinderError.hidden = true;
+  els.sourceFinderError.textContent = "";
+}
+
+function showSourceFinderError(message) {
+  els.sourceFinderError.hidden = false;
+  els.sourceFinderError.textContent = cleanErrorMessage(
+    message,
+    "Could not search other sources."
+  );
+}
+
+function setSourceFinderStatus(message) {
+  els.sourceFinderStatus.hidden = !message;
+  els.sourceFinderStatus.textContent = message || "";
+}
+
+function updateSourceFinderControls() {
+  const finder = state.sourceFinder;
+  const busy = finder.loading || Boolean(finder.resolvingKey);
+  els.sourceFinderSearch.disabled = busy;
+  els.sourceFinderSearch.textContent = finder.loading ? "Searching\u2026" : "Search";
+}
+
+function finderCandidateKey(candidate) {
+  return String(candidate.sourceId || "") + "|" + String(candidate.pageUrl || "");
+}
+
+function renderSourceFinderResults() {
+  const finder = state.sourceFinder;
+  updateSourceFinderControls();
+  els.sourceFinderResults.textContent = "";
+
+  if (finder.loading || !finder.searched || finder.searchFailed) return;
+  const groups = Array.isArray(finder.results) ? finder.results : [];
+  const visible = groups.filter(
+    (group) =>
+      group && ((Array.isArray(group.candidates) && group.candidates.length) || group.error)
+  );
+  if (!visible.length) {
+    const empty = document.createElement("p");
+    empty.className = "source-finder-empty";
+    empty.textContent = "No matching pages were found. Try a shorter title.";
+    els.sourceFinderResults.appendChild(empty);
+    return;
+  }
+
+  for (const group of visible) {
+    const candidates = Array.isArray(group.candidates) ? group.candidates : [];
+    const label = group.sourceLabel || sourceLabelFor(group.sourceId, group.sourceId || "Source");
+
+    const section = document.createElement("section");
+    section.className = "source-finder-group";
+
+    const head = document.createElement("div");
+    head.className = "source-finder-group-head";
+    const title = document.createElement("h3");
+    title.className = "source-finder-group-title";
+    title.textContent = label;
+    const count = document.createElement("span");
+    count.className = "source-finder-group-count";
+    count.textContent = group.error
+      ? "Search failed"
+      : candidates.length + (candidates.length === 1 ? " match" : " matches");
+    head.append(title, count);
+    section.appendChild(head);
+
+    if (group.error) {
+      const note = document.createElement("p");
+      note.className = "form-error";
+      note.textContent = cleanErrorMessage(group.error, "This source could not be searched.");
+      section.appendChild(note);
+    }
+
+    if (candidates.length) {
+      const list = document.createElement("ul");
+      list.className = "source-finder-list";
+      for (const candidate of candidates) {
+        const key = finderCandidateKey(candidate);
+        const checking = finder.resolvingKey === key;
+        const item = document.createElement("li");
+        item.className = "source-finder-item";
+
+        const copy = document.createElement("div");
+        copy.className = "source-finder-item-copy";
+        const titleLine = document.createElement("p");
+        titleLine.className = "source-finder-item-title";
+        titleLine.textContent = candidate.title || "Untitled page";
+        const urlLine = document.createElement("p");
+        urlLine.className = "source-finder-item-url";
+        urlLine.textContent = sourceResultUrl(candidate.pageUrl);
+        copy.append(titleLine, urlLine);
+
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-small btn-secondary";
+        button.dataset.sourceFinderAction = "use";
+        button.dataset.sourceId = candidate.sourceId;
+        button.dataset.pageUrl = candidate.pageUrl;
+        button.disabled = finder.loading || Boolean(finder.resolvingKey);
+        button.textContent = checking ? "Checking\u2026" : "Use this source";
+        button.setAttribute(
+          "aria-label",
+          "Use " + label + ": " + (candidate.title || "this page")
+        );
+
+        item.append(copy, button);
+        list.appendChild(item);
+      }
+      section.appendChild(list);
+    }
+
+    els.sourceFinderResults.appendChild(section);
+  }
+}
+
+async function runSourceFinderSearch(preferredQuery) {
+  const finder = state.sourceFinder;
+  const rawQuery = preferredQuery !== undefined ? preferredQuery : els.sourceFinderQuery.value;
+  const query = String(rawQuery || "").trim().slice(0, 120);
+  els.sourceFinderQuery.value = query;
+  clearSourceFinderError();
+
+  if (query.length < 2) {
+    finder.ticket += 1;
+    finder.loading = false;
+    finder.searched = false;
+    finder.searchFailed = false;
+    finder.results = [];
+    finder.query = "";
+    setSourceFinderStatus("");
+    renderSourceFinderResults();
+    showSourceFinderError("Enter at least two characters of the game title.");
+    els.sourceFinderQuery.focus();
+    return;
+  }
+
+  const ticket = ++finder.ticket;
+  finder.loading = true;
+  finder.resolvingKey = "";
+  finder.searched = true;
+  finder.searchFailed = false;
+  finder.results = [];
+  setSourceFinderStatus("Searching other sources\u2026");
+  renderSourceFinderResults();
+
+  try {
+    const result = await api.searchSources(query);
+    if (ticket !== finder.ticket) return;
+    finder.results = Array.isArray(result && result.results) ? result.results : [];
+    finder.query = query;
+    setSourceFinderStatus("");
+  } catch (error) {
+    if (ticket !== finder.ticket) return;
+    finder.query = "";
+    finder.results = [];
+    finder.searchFailed = true;
+    setSourceFinderStatus("");
+    showSourceFinderError(
+      cleanErrorMessage(error && error.message, "Could not search other sources.")
+    );
+  } finally {
+    if (ticket === finder.ticket) {
+      finder.loading = false;
+      renderSourceFinderResults();
+    }
+  }
+}
+
+function openSourceFinder(prefill = "") {
+  let input = String(prefill || "").trim();
+  if (!isRyuugamesPageUrl(input)) {
+    input = parseLinks(els.links.value).find(isRyuugamesPageUrl) || "";
+  }
+  if (!input) {
+    els.addError.hidden = false;
+    els.addError.textContent =
+      "Paste a Ryuugames game page first, then use Find another source.";
+    els.links.focus();
+    return;
+  }
+
+  const job = jobForUrl(input);
+  const title = (job && job.title ? String(job.title) : "") || titleQueryFromUrl(input);
+  const finder = state.sourceFinder;
+  finder.input = input;
+  finder.title = title;
+  finder.query = "";
+  finder.results = [];
+  finder.loading = false;
+  finder.resolvingKey = "";
+  finder.searched = false;
+  finder.searchFailed = false;
+  finder.ticket += 1;
+
+  els.sourceFinderGame.textContent = title
+    ? "Finding another page for \u201c" + title + "\u201d."
+    : "Search by title or a shorter part of it.";
+  els.sourceFinderQuery.value = title;
+  els.addError.hidden = true;
+  clearSourceFinderError();
+  setSourceFinderStatus("");
+  renderSourceFinderResults();
+  if (!els.sourceFinderDialog.open) els.sourceFinderDialog.showModal();
+  els.sourceFinderQuery.focus();
+  els.sourceFinderQuery.select();
+  if (title.length >= 2) runSourceFinderSearch();
+}
+
+function closeSourceFinder() {
+  if (els.sourceFinderDialog.open) els.sourceFinderDialog.close();
+}
+
+function findSourceFinderCandidate(sourceId, pageUrl) {
+  for (const group of state.sourceFinder.results) {
+    for (const candidate of group.candidates || []) {
+      if (candidate.sourceId === sourceId && candidate.pageUrl === pageUrl) return candidate;
+    }
+  }
+  return null;
+}
+
+async function useSourceFinderCandidate(candidate) {
+  const finder = state.sourceFinder;
+  if (!candidate || finder.loading || finder.resolvingKey) return;
+  const input = finder.input;
+  if (!isRyuugamesPageUrl(input)) {
+    showSourceFinderError("Open the finder from a Ryuugames game page.");
+    return;
+  }
+
+  const ticket = finder.ticket;
+  const key = finderCandidateKey(candidate);
+  const fallbackLabel = candidate.sourceLabel || sourceLabelFor(candidate.sourceId, "this source");
+  finder.resolvingKey = key;
+  clearSourceFinderError();
+  setSourceFinderStatus("Checking " + fallbackLabel + " for download links\u2026");
+  renderSourceFinderResults();
+
+  try {
+    const resolved = await api.resolveSource(candidate.sourceId, {
+      pageUrl: candidate.pageUrl,
+      title: candidate.title || finder.title || "",
+    });
+    if (ticket !== finder.ticket) return;
+    if (!resolved || !(Number(resolved.mirrorCount) > 0)) {
+      throw new Error("That page has no supported download links.");
+    }
+
+    const label =
+      resolved.sourceLabel || sourceLabelFor(resolved.sourceId) || fallbackLabel;
+    const title = resolved.title || candidate.title || finder.title || "the game";
+    setSourceFinderStatus("Adding " + title + " from " + label + "\u2026");
+    const result = await api.addJob(input, {
+      preferredSourceId: resolved.sourceId,
+      preferredSourceUrl: resolved.pageUrl,
+      preferredSourceTitle: title,
+    });
+    if (ticket !== finder.ticket) return;
+    if (result && result.duplicate && !result.applied) {
+      throw new Error(
+        "That game is already in the queue. Remove it or finish its extraction to use another source."
+      );
+    }
+
+    finder.resolvingKey = "";
+    const jobs = await api.getJobs().catch(() => null);
+    if (ticket !== finder.ticket) return;
+    if (jobs) {
+      state.jobs = jobs;
+      renderJobs();
+      syncAddButtons();
+    }
+    if (els.links.value.trim() === input) els.links.value = "";
+    setSourceFinderStatus("");
+    els.footerStatus.textContent =
+      result && result.applied
+        ? "Using " + label + " for " + title + "."
+        : "Added " + title + " with " + label + " first.";
+    els.sourceFinderDialog.close();
+    setView("queue");
+  } catch (error) {
+    if (ticket !== finder.ticket) return;
+    finder.resolvingKey = "";
+    setSourceFinderStatus("");
+    showSourceFinderError(cleanErrorMessage(error && error.message, "Could not use this source."));
+    renderSourceFinderResults();
+  }
+}
+
+let fallbackSettingsBusy = false;
+
+function clearFallbackSettingsError() {
+  els.fallbackSettingsError.hidden = true;
+  els.fallbackSettingsError.textContent = "";
+}
+
+function showFallbackSettingsError(message) {
+  els.fallbackSettingsError.hidden = false;
+  els.fallbackSettingsError.textContent = cleanErrorMessage(
+    message,
+    "Could not save the source order."
+  );
+}
+
+function fallbackSourceEntries() {
+  const raw = state.settings && state.settings.fallbackSources;
+  const entries = [];
+  const seen = new Set();
+  if (Array.isArray(raw)) {
+    for (const value of raw) {
+      const id = typeof value === "string" ? value : value && value.id;
+      const meta = SOURCE_OPTIONS.find((source) => source.id === id);
+      if (!meta || seen.has(id)) continue;
+      seen.add(id);
+      entries.push({
+        id,
+        enabled: typeof value === "string" ? true : value.enabled !== false,
+      });
+    }
+  }
+  for (const source of SOURCE_OPTIONS) {
+    if (!seen.has(source.id)) entries.push({ id: source.id, enabled: false });
+  }
+  return entries;
+}
+
+function renderFallbackSources() {
+  clearFallbackSettingsError();
+  els.fallbackSources.textContent = "";
+  for (const entry of fallbackSourceEntries()) {
+    const meta = SOURCE_OPTIONS.find((source) => source.id === entry.id);
+    if (!meta) continue;
+
+    const li = document.createElement("li");
+    li.className = "source-row";
+    li.classList.toggle("is-off", !entry.enabled);
+
+    const label = document.createElement("label");
+    label.className = "source-check";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = entry.enabled;
+    checkbox.disabled = fallbackSettingsBusy;
+    checkbox.setAttribute("aria-label", "Use " + meta.label + " for fallback");
+    checkbox.addEventListener("change", () => {
+      const next = fallbackSourceEntries().map((item) =>
+        item.id === entry.id ? { ...item, enabled: checkbox.checked } : item
+      );
+      saveFallbackSources(next);
+    });
+    const copy = document.createElement("span");
+    copy.className = "source-copy";
+    const name = document.createElement("span");
+    name.className = "source-name";
+    name.textContent = meta.label;
+    const domain = document.createElement("span");
+    domain.className = "source-domain";
+    domain.textContent = meta.domain;
+    copy.append(name, domain);
+    label.append(checkbox, copy);
+
+    const actions = document.createElement("div");
+    actions.className = "source-order-actions";
+    const up = document.createElement("button");
+    up.type = "button";
+    up.className = "btn btn-small";
+    up.textContent = "Up";
+    up.disabled = fallbackSettingsBusy || entry.id === fallbackSourceEntries()[0].id;
+    up.setAttribute("aria-label", "Move " + meta.label + " up");
+    up.addEventListener("click", () => moveFallbackSource(entry.id, -1));
+    const down = document.createElement("button");
+    down.type = "button";
+    down.className = "btn btn-small";
+    down.textContent = "Down";
+    const order = fallbackSourceEntries();
+    down.disabled =
+      fallbackSettingsBusy || entry.id === order[order.length - 1].id;
+    down.setAttribute("aria-label", "Move " + meta.label + " down");
+    down.addEventListener("click", () => moveFallbackSource(entry.id, 1));
+    actions.append(up, down);
+
+    li.append(label, actions);
+    els.fallbackSources.appendChild(li);
+  }
+}
+
+async function saveFallbackSources(next) {
+  if (fallbackSettingsBusy) return;
+  fallbackSettingsBusy = true;
+  let failure = "";
+  for (const control of els.fallbackSources.querySelectorAll("input, button")) {
+    control.disabled = true;
+  }
+  try {
+    state.settings = await api.updateSettings({
+      fallbackSources: next.map(({ id, enabled }) => ({ id, enabled })),
+    });
+  } catch (error) {
+    failure = cleanErrorMessage(error && error.message, "Could not save the source order.");
+  } finally {
+    fallbackSettingsBusy = false;
+    renderFallbackSources();
+    if (failure) showFallbackSettingsError(failure);
+  }
+}
+
+function moveFallbackSource(id, direction) {
+  if (fallbackSettingsBusy) return;
+  const order = fallbackSourceEntries();
+  const index = order.findIndex((entry) => entry.id === id);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= order.length) return;
+  [order[index], order[target]] = [order[target], order[index]];
+  saveFallbackSources(order);
+}
+
 function renderPriority() {
   const priority = (state.settings && state.settings.hostPriority) || HOST_ORDER_FALLBACK;
   els.priorityList.textContent = "";
@@ -3480,6 +4025,7 @@ async function loadSettings() {
   applyTheme(state.settings.theme);
   els.downloadDir.value = state.settings.downloadDir || "";
   renderDownloadSettings();
+  renderFallbackSources();
   renderNetworkSettings();
   renderPriority();
   renderBlacklistChips();
@@ -3604,6 +4150,7 @@ async function finishWelcome() {
 const ACTIVE_JOB_STATUSES = new Set([
   "pending",
   "resolving",
+  "verifying",
   "downloading",
   "extracting",
 ]);
@@ -3869,6 +4416,30 @@ els.addForm.addEventListener("submit", (event) => {
   addLinks(els.links.value);
 });
 
+els.sourceFinderOpen.addEventListener("click", () => openSourceFinder());
+els.sourceFinderClose.addEventListener("click", closeSourceFinder);
+els.sourceFinderForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  runSourceFinderSearch();
+});
+els.sourceFinderResults.addEventListener("click", (event) => {
+  const button = event.target.closest('button[data-source-finder-action="use"]');
+  if (!button || button.disabled) return;
+  const candidate = findSourceFinderCandidate(button.dataset.sourceId, button.dataset.pageUrl);
+  if (candidate) useSourceFinderCandidate(candidate);
+});
+els.sourceFinderDialog.addEventListener("click", (event) => {
+  if (event.target === els.sourceFinderDialog) closeSourceFinder();
+});
+els.sourceFinderDialog.addEventListener("close", () => {
+  const finder = state.sourceFinder;
+  finder.ticket += 1;
+  finder.loading = false;
+  finder.resolvingKey = "";
+  setSourceFinderStatus("");
+  updateSourceFinderControls();
+});
+
 els.jobList.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-action]");
   if (!button) return;
@@ -3881,6 +4452,9 @@ els.jobList.addEventListener("click", async (event) => {
       const job = state.jobs.find((entry) => entry.id === id);
       if (job && job.status === "paused") await api.resumeJob(id);
       else await api.pauseJob(id);
+    } else if (action === "find-source") {
+      const job = state.jobs.find((entry) => entry.id === id);
+      if (job) openSourceFinder(job.input);
     } else if (action === "retry") {
       await api.retryJob(id);
     } else if (action === "retry-host") {
@@ -4473,7 +5047,14 @@ els.gameAddButton.addEventListener("click", () => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || state.view !== "game") return;
-  if (els.settingsDialog.open || els.welcomeDialog.open || els.guideDialog.open) return;
+  if (
+    els.settingsDialog.open ||
+    els.sourceFinderDialog.open ||
+    els.welcomeDialog.open ||
+    els.guideDialog.open
+  ) {
+    return;
+  }
   event.preventDefault();
   closeGame();
 });
